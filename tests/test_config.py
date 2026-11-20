@@ -26,6 +26,16 @@ def test_roundtrip_and_unknown_keys(tmp_path):
     assert (loaded.port, loaded.retention_days) == (5514, 7)
 
 
+def test_storage_budget_default_and_saved_limits(tmp_path):
+    path = tmp_path / "settings.json"
+    assert load_settings(path).max_storage_bytes == 2 * 1024**3
+    path.write_text(json.dumps({"port": 5514}))
+    assert load_settings(path).max_storage_mb == 2048
+    for budget in (1024, 2048, 3072):
+        save_settings(path, Settings(max_storage_mb=budget))
+        assert load_settings(path).max_storage_mb == budget
+
+
 def test_corrupt_or_invalid_file_falls_back(tmp_path):
     path = tmp_path / "settings.json"
     path.write_text("{not json")

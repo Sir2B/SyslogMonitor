@@ -46,6 +46,28 @@ def test_negative_rules_and_boolean_group_apply_everywhere(store):
     q.close()
 
 
+@pytest.mark.parametrize("match", ["all", "any"])
+def test_disabled_rules_are_ignored_including_required_rules(store, match):
+    q = fill(store, [make_event(0, message="disk", app_name="web"),
+                     make_event(1, message="network", app_name="db")])
+    try:
+        rule = FilterRule("message", "equals", "disk")
+        disabled = FilterRule("app", "equals", "db", required=True, enabled=False)
+        f = EventFilter(rules=(rule, disabled), rules_match=match)
+        assert [row.message for row in q.fetch_older(f, None, 10)] == ["disk"]
+        assert q.histogram(f, BASE_MS, BASE_MS + 2, 2).total == 1
+        assert q.count(EventFilter(rules=(replace(rule, enabled=False), disabled),
+                                   rules_match=match)) == 2
+        assert q.count(replace(f, rules=(rule, replace(disabled, enabled=True)))) == 0
+    finally:
+        q.close()
+
+
+def test_filter_rule_enabled_requires_boolean():
+    with pytest.raises(ValueError):
+        FilterRule(enabled="false")
+
+
 def fill(store, events):
     store.insert(events)
     return QueryRunner(store.path)

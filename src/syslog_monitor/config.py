@@ -37,7 +37,7 @@ class Settings:
     bind_host: str = "0.0.0.0"
     port: int = 514
     retention_days: int = 30
-    max_storage_mb: int = 1024
+    max_storage_mb: int = 2048
     archive_max_mb: int = 4096  # 0: delete old messages instead of archiving them
     data_dir: str = ""  # empty: <config dir>/data
     autostart_listener: bool = True
@@ -153,7 +153,7 @@ def load_settings(path: Path) -> Settings:
         data = json.loads(path.read_text(encoding="utf-8"))
         if "archive_max_mb" not in data and data.get("max_storage_mb") == LEGACY_STORAGE_MB:
             # Old 5 GiB default: keep the 5 GiB total as 1 GiB live data + 4 GiB archive.
-            data["max_storage_mb"] = Settings().max_storage_mb
+            data["max_storage_mb"] = 1024
         known = {f.name for f in fields(Settings)}
         settings = replace(Settings(), **{k: v for k, v in data.items() if k in known})
     except (OSError, ValueError, TypeError) as exc:

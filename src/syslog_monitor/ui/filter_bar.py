@@ -8,7 +8,7 @@ from dataclasses import asdict
 from PySide6.QtCore import QTimer, Qt, Signal
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QHBoxLayout, QLineEdit, QMenu, QPushButton, QStackedWidget,
+    QCheckBox, QComboBox, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QStackedWidget,
     QToolButton, QVBoxLayout, QWidget,
 )
 
@@ -39,20 +39,23 @@ class RuleRow(QWidget):
         )
         self.edit_button = QToolButton(text="✎")
         self.edit_button.setFixedSize(20, 20)
+        self.edit_button.setCheckable(True)
         self.edit_button.setToolTip(tr("Edit filter rule"))
+        self.edit_button.setAccessibleName(tr("Edit filter rule"))
         self.remove_button = QToolButton(text="×")
         self.remove_button.setFixedSize(20, 20)
         self.remove_button.setToolTip(tr("Remove filter rule"))
         self.remove_button.setAccessibleName(tr("Remove filter rule"))
         self.chip = QWidget(self)
         self.chip.setObjectName("filter_chip")
-        self.chip.setStyleSheet(
-            "QWidget#filter_chip { border: 1px solid #9aa3ad; border-radius: 3px; }"
-        )
+        self.editing_label = QLabel(tr("Editing"))
+        self.editing_label.setStyleSheet("font-weight: bold; color: palette(highlight);")
+        self.editing_label.hide()
         chip_layout = QHBoxLayout(self.chip)
         chip_layout.setContentsMargins(3, 0, 3, 0)
         chip_layout.setSpacing(2)
         chip_layout.addWidget(self.summary_button, 1)
+        chip_layout.addWidget(self.editing_label)
         chip_layout.addWidget(self.edit_button)
         chip_layout.addWidget(self.remove_button)
         self.field = QComboBox()
@@ -67,17 +70,17 @@ class RuleRow(QWidget):
         self.required = QCheckBox(tr("Always AND"))
         self.required.setToolTip(tr("This rule must always match, even when rules are combined with OR."))
         self.required.setChecked(rule.required)
+        self.enabled = QCheckBox(tr("Enabled"), checked=rule.enabled)
         self.value = QLineEdit(placeholderText=tr("Filter value …"), clearButtonEnabled=True)
         self.match_options = MatchOptionsBar(rule.options, self.value)
         self.editor = QWidget()
         editor_layout = QHBoxLayout(self.editor)
         editor_layout.setContentsMargins(0, 0, 0, 0)
-        for widget in (self.field, self.operator, self.value, self.match_options, self.required):
+        for widget in (self.enabled, self.field, self.operator, self.value, self.match_options, self.required):
             editor_layout.addWidget(widget)
-        editor_layout.setStretch(2, 1)
+        editor_layout.setStretch(3, 1)
         self.editor.hide()
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.chip)
         self.field.setCurrentIndex(self.field.findData(rule.field))
@@ -88,8 +91,10 @@ class RuleRow(QWidget):
         self.operator.currentIndexChanged.connect(self._rule_changed)
         self.value.textChanged.connect(self._rule_changed)
         self.required.toggled.connect(self._rule_changed)
+        self.enabled.toggled.connect(self._rule_changed)
         self.match_options.changed.connect(self._rule_changed)
         self.remove_button.clicked.connect(self.remove_requested)
+        self.summary_button.clicked.connect(self.edit_requested)
         self.edit_button.clicked.connect(self.edit_requested)
         self._update_options_enabled()
         self._update_summary()
@@ -98,7 +103,7 @@ class RuleRow(QWidget):
         options = self.match_options.options()
         return FilterRule(self.field.currentData(), self.operator.currentData(), self.value.text(),
                           self.required.isChecked(), options.case_sensitive, options.whole_word,
-                          options.regex)
+                          options.regex, self.enabled.isChecked())
 
     def _update_options_enabled(self) -> None:
         words = self.operator.currentData() in ("words", "not_words")
@@ -130,6 +135,15 @@ class RuleRow(QWidget):
         self._update_summary()
         self.changed.emit()
 
+    def set_editing(self, editing: bool) -> None:
+        self.edit_button.setChecked(editing)
+        self.edit_button.setText("✓" if editing else "✎")
+        label = tr("Close editor") if editing else tr("Edit filter rule")
+        self.edit_button.setToolTip(label)
+        self.edit_button.setAccessibleName(label)
+        self.editing_label.setVisible(editing)
+        self._update_summary()
+
     def _update_summary(self) -> None:
         value = self.value.text().strip() or "…"
         rule = self.rule()
@@ -138,10 +152,17 @@ class RuleRow(QWidget):
         invalid = f" · ⚠ {tr('invalid regex')}" if self.match_options.error() else ""
         text = f"{self.field.currentText()} {self.operator.currentText()}: {value}{flags}{required}{invalid}"
         self.summary_button.setText(text)
-        self.summary_button.setToolTip(text)
+        self.summary_button.setToolTip(f"{text}\n{tr('Edit filter rule')}")
+        style = "solid" if self.enabled.isChecked() else "dashed"
+        border = "2px" if self.edit_button.isChecked() else "1px"
+        color = "palette(highlight)" if self.edit_button.isChecked() else "#9aa3ad"
+        self.chip.setStyleSheet(
+            f"QWidget#filter_chip {{ border: {border} {style} {color}; border-radius: 3px; }}"
+        )
 
 class FilterBar(QWidget):
     changed = Signal()
+    editor_opened = Signal()
     values_requested = Signal(str)  # column whose quick filter values should be loaded
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -172,6 +193,7 @@ class FilterBar(QWidget):
         self.rule_rows: list[RuleRow] = []
         self._flow_layout = FlowLayout()
         outer.addLayout(self._flow_layout)
+        self.other_rules_label = QLabel(self)
         self.add_rule_button = QPushButton(tr("+ Filter rule"))
         self.add_rule_button.setToolTip(tr("Add a filter rule. Empty rules are inactive."))
         self.rules_match = QComboBox()
@@ -185,7 +207,7 @@ class FilterBar(QWidget):
         self._editors.addWidget(self._empty_editor)
         self._editors.hide()
         outer.addWidget(self._editors)
-        self.add_rule_button.clicked.connect(lambda: self.add_rule())
+        self.add_rule_button.clicked.connect(lambda: self.add_rule(expand=True))
         self.rules_match.currentIndexChanged.connect(self.changed)
 
         self.facility.currentIndexChanged.connect(self.changed)
@@ -203,6 +225,7 @@ class FilterBar(QWidget):
         self._rebuild_flow()
         if expand:
             self.edit_rule(row)
+            row.value.setFocus()
         self._debounce.start()
         return row
 
@@ -221,21 +244,39 @@ class FilterBar(QWidget):
         if self._editors.currentWidget() is row.editor:
             self._editors.setCurrentWidget(self._empty_editor)
             self._editors.hide()
-            row.edit_button.setToolTip(tr("Edit filter rule"))
+            row.set_editing(False)
+            self._rebuild_flow()
             return
         for current in self.rule_rows:
             if self._editors.currentWidget() is current.editor:
-                current.edit_button.setToolTip(tr("Edit filter rule"))
+                current.set_editing(False)
                 break
         self._editors.setCurrentWidget(row.editor)
         self._editors.show()
-        row.edit_button.setToolTip(tr("Hide filter options"))
+        row.set_editing(True)
+        self._rebuild_flow()
+        self.editor_opened.emit()
 
     def _rebuild_flow(self) -> None:
         while self._flow_layout.count():
             self._flow_layout.takeAt(0)
-        for widget in (self.add_rule_button, *self.rule_rows, self.rules_match,
-                       self.severity_button, *self.quick_buttons.values(), self.facility, self.reset_button):
+        editing = next((row for row in self.rule_rows
+                        if self._editors.currentWidget() is row.editor), None)
+        controls = (self.add_rule_button, self.rules_match, self.severity_button,
+                    *self.quick_buttons.values(), self.facility, self.reset_button)
+        for row in self.rule_rows:
+            row.setVisible(editing is None or row is editing)
+        for widget in controls:
+            widget.setVisible(editing is None)
+        self.other_rules_label.setVisible(editing is not None and len(self.rule_rows) > 1)
+        if editing is not None:
+            count = len(self.rule_rows) - 1
+            self.other_rules_label.setText(
+                tr("1 other rule hidden") if count == 1 else tr("{count} other rules hidden", count=count))
+            widgets = (editing, self.other_rules_label) if count else (editing,)
+        else:
+            widgets = (self.add_rule_button, *self.rule_rows, *controls[1:])
+        for widget in widgets:
             self._flow_layout.addWidget(widget)
 
     def _build_severity_menu(self) -> QMenu:

@@ -7,7 +7,7 @@ import pytest
 from conftest import BASE_MS, make_event
 from PySide6.QtCore import QDateTime, QSettings, QThread, Qt
 from PySide6.QtGui import QColor, QPalette
-from PySide6.QtWidgets import QApplication, QFileDialog, QStyle, QStyleOptionSlider
+from PySide6.QtWidgets import QAbstractItemView, QApplication, QFileDialog, QStyle, QStyleOptionSlider
 
 from syslog_monitor.config import Settings, load_settings, save_settings
 from syslog_monitor.export import DEFAULT_EXPORT_COLUMNS, EXPORT_COLUMNS, ExportCancelled
@@ -15,6 +15,7 @@ from syslog_monitor.query import EventFilter, EventRow, HighlightRule
 from syslog_monitor.storage import db_path
 from syslog_monitor.service import CaptureService
 from syslog_monitor.ui.event_model import EventTableModel, ROW_BACKGROUND, ROW_BACKGROUND_DARK
+from syslog_monitor.ui.event_table import EventTable, SEVERITY_BADGE_COLORS
 from syslog_monitor.ui.export_dialog import ExportDialog
 from syslog_monitor.ui.minimap import MinimapWidget
 from syslog_monitor.ui.main_window import MainWindow, Timings
@@ -136,6 +137,80 @@ def test_dark_light_system_and_model_contrast(qtbot, restore_theme):
     assert app.palette() == original
 
 
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_severity_badges_render_with_selection_highlights_and_unknown(qtbot, restore_theme, theme):
+    from syslog_monitor.events import SeverityClass
+
+    apply_theme(theme)
+    model = EventTableModel()
+    model.reset_rows([
+        EventRow(i, i, "192.0.2.1", 1, severity, "h", "app", None, message, "")
+        for i, (severity, message) in enumerate(
+            ((3, "selected"), (4, "highlight"), (5, "notice"), (7, "debug"), (None, "unknown"), (8, "invalid")))
+    ], has_older=False, has_newer=False)
+    model.set_highlight_rules((HighlightRule("highlight", "#ffff00"),))
+    table = EventTable()
+    qtbot.addWidget(table)
+    table.setModel(model)
+    table.setStyleSheet("QTableView::item:selected { background-color: #505050; color: white; }")
+    table.setSelectionBehavior(QAbstractItemView.SelectRows)
+    table.verticalHeader().setDefaultSectionSize(26)
+    table.setColumnWidth(0, 100)
+    table.setColumnWidth(1, 100)
+    table.resize(600, 260)
+    table.show()
+    table.selectRow(0)
+    QApplication.processEvents()
+    image = table.viewport().grab().toImage()
+    for row, group in enumerate((SeverityClass.ERROR, SeverityClass.WARNING, SeverityClass.INFO,
+                                 SeverityClass.DEBUG, SeverityClass.UNKNOWN, SeverityClass.UNKNOWN)):
+        rect = table.visualRect(model.index(row, 1)).intersected(image.rect())
+        assert any(image.pixelColor(x, y) == SEVERITY_BADGE_COLORS[group]
+                   for x in range(rect.left(), rect.right() + 1)
+                   for y in range(rect.top(), rect.bottom() + 1))
+    assert model.data(model.index(2, 1)) == "Notice"
+    assert model.data(model.index(5, 1)) == "Unknown"
+    assert model.data(model.index(2, 1), Qt.ToolTipRole) == "Notice"
+    assert model.data(model.index(1, 0), Qt.BackgroundRole).color() == QColor("#ffff00")
+    assert table.selectionModel().isRowSelected(0, table.rootIndex())
+    selected = table.visualRect(model.index(0, 1))
+    highlighted = table.visualRect(model.index(1, 1))
+    assert image.pixelColor(selected.right() - 3, selected.center().y()) == QColor("#505050")
+    assert image.pixelColor(highlighted.right() - 3, highlighted.center().y()) == QColor("#ffff00")
+    cell = table.visualRect(model.index(2, 2))
+    background = model.data(model.index(2, 2), Qt.BackgroundRole).color()
+    assert image.pixelColor(cell.right(), cell.center().y()) == background
+    assert image.pixelColor(cell.right(), cell.bottom()) != background
+    table.setColumnWidth(1, 25)
+    QApplication.processEvents()
+    assert not table.viewport().grab().isNull()
+
+
+def test_severity_badge_colors_contrast_with_text():
+    def luminance(color):
+        channels = [v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+                    for v in (color.redF(), color.greenF(), color.blueF())]
+        return sum(c * weight for c, weight in zip(channels, (0.2126, 0.7152, 0.0722)))
+
+    for color in SEVERITY_BADGE_COLORS.values():
+        assert 1.05 / (luminance(color) + 0.05) >= 4.5
+
+
+def test_severity_badge_keeps_localized_text(qtbot):
+    from syslog_monitor.i18n import set_language
+
+    set_language("de")
+    try:
+        model = EventTableModel()
+        model.reset_rows([EventRow(1, 1, "192.0.2.1", 1, 0, "h", "app", None, "test", "")],
+                         has_older=False, has_newer=False)
+        index = model.index(0, 1)
+        assert index.data() == index.data(Qt.ToolTipRole) == "Notfall"
+        assert "Notfall" in model.copy_text([0])
+    finally:
+        set_language("en")
+
+
 def test_live_theme_switch_updates_existing_windows_and_styled_children(qtbot, tmp_path, restore_theme):
     service = CaptureService(tmp_path / "data", Settings(theme="light"))
     window = MainWindow(service, settings_path=tmp_path / "settings.json",
@@ -178,7 +253,7 @@ def test_live_theme_switch_updates_existing_windows_and_styled_children(qtbot, t
                     QStyle.CC_ScrollBar, option, QStyle.SC_ScrollBarSlider, scroll)
                 image = scroll.grab().toImage()
                 assert image.pixelColor(slider.center()).lightness() < 100
-                assert "gridline-color: palette(mid)" in window.table.styleSheet()
+                assert not window.table.showGrid()
                 assert window.minimap_range_label.palette().color(QPalette.WindowText).lightness() > 200
             handle = window.rules_splitter.handle(1)
             image = handle.grab().toImage()

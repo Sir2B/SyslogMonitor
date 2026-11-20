@@ -12,7 +12,7 @@ import io
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPersistentModelIndex, Qt
 from PySide6.QtGui import QBrush, QColor
 
-from syslog_monitor.events import SeverityClass, facility_name, severity_class, severity_name
+from syslog_monitor.events import SEVERITY_NAMES, SeverityClass, facility_name, severity_class, severity_name
 from syslog_monitor.i18n import tr
 from syslog_monitor.query import DEFAULT_HIGHLIGHT, Cursor, EventRow, HighlightRule, matching_highlight
 from syslog_monitor.ui.formatting import format_ts
@@ -20,6 +20,7 @@ from syslog_monitor.ui.palette import highlight_text_color, is_dark
 
 COLUMNS = ("Time", "Severity", "Facility", "Sender", "Host", "Application", "Message")
 MAX_MESSAGE_DISPLAY = 500
+SEVERITY_CLASS_ROLE = Qt.UserRole + 1
 
 ROW_BACKGROUND = {
     SeverityClass.ERROR: QColor(255, 220, 220),
@@ -67,6 +68,10 @@ class EventTableModel(QAbstractTableModel):
         row = self._rows[index.row()]
         if role == Qt.DisplayRole:
             return self._display(row, index.column())
+        if role == SEVERITY_CLASS_ROLE and index.column() == 1:
+            severity = row.severity
+            return int(severity_class(severity) if severity is not None and 0 <= severity < len(SEVERITY_NAMES)
+                       else SeverityClass.UNKNOWN)
         if role in (Qt.BackgroundRole, Qt.ForegroundRole):
             rule = matching_highlight(row.message, self.highlight_rules)
             if rule:
@@ -79,8 +84,11 @@ class EventTableModel(QAbstractTableModel):
             colors = ROW_BACKGROUND_DARK if dark else ROW_BACKGROUND
             color = colors[severity_class(row.severity)]
             return QBrush(color if role == Qt.BackgroundRole else highlight_text_color(color))
-        if role == Qt.ToolTipRole and index.column() == 6:
-            return row.message[:2000]
+        if role == Qt.ToolTipRole:
+            if index.column() == 1:
+                return self._display(row, 1)
+            if index.column() == 6:
+                return row.message[:2000]
         return None
 
     @staticmethod

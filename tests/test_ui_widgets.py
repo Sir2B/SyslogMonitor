@@ -128,9 +128,8 @@ def test_rule_rows_roundtrip_remove_and_reset(qtbot):
     qtbot.addWidget(other)
     bar.add_rule_button.click()
     row = bar.rule_rows[0]
-    assert row.editor.isHidden()
-    row.edit_button.click()
     assert bar._editors.currentWidget() is row.editor and not bar._editors.isHidden()
+    assert row.edit_button.isChecked()
     row.value.setText("heartbeat")
     row.operator.setCurrentIndex(row.operator.findData("not_contains"))
     bar.add_rule(FilterRule("app", "equals", "db"))
@@ -164,9 +163,88 @@ def test_filter_rule_row_has_compact_summary_and_toggleable_editor(qtbot):
     row.value.setText("kernel panic")
     assert "kernel panic" in row.summary_button.text()
     row.summary_button.click()
-    assert bar._editors.currentWidget() is row.editor
-    row.edit_button.click()
     assert bar._editors.isHidden()
+    assert not row.edit_button.isChecked()
+    row.summary_button.click()
+    assert bar._editors.currentWidget() is row.editor and row.edit_button.isChecked()
+
+
+def test_filter_editor_marks_current_rule_and_close_keeps_changes(qtbot):
+    bar = FilterBar()
+    qtbot.addWidget(bar)
+    bar.show()
+    first = bar.add_rule(FilterRule(value="first"))
+    second = bar.add_rule(FilterRule(value="second", enabled=False))
+    first.summary_button.click()
+    assert not first.editing_label.isHidden() and second.editing_label.isHidden()
+    assert not first.isHidden() and second.isHidden()
+    assert not bar.other_rules_label.isHidden() and bar.other_rules_label.text() == "1 other rule hidden"
+    assert "2px" in first.chip.styleSheet()
+    second.summary_button.click()
+    assert first.editing_label.isHidden() and not second.editing_label.isHidden()
+    assert first.isHidden() and not second.isHidden()
+    assert "2px dashed" in second.chip.styleSheet()
+    second.value.setText("changed")
+    assert "2px dashed" in second.chip.styleSheet()
+    assert second.edit_button.text() == "✓" and second.edit_button.toolTip() == "Close editor"
+    second.edit_button.click()
+    assert bar._editors.isHidden() and second.editing_label.isHidden()
+    assert not first.isHidden() and not second.isHidden() and bar.other_rules_label.isHidden()
+    assert not second.edit_button.isChecked() and "1px dashed" in second.chip.styleSheet()
+    assert second.rule().value == "changed" and not second.rule().enabled
+
+
+def test_removing_edited_filter_restores_other_rules(qtbot):
+    bar = FilterBar()
+    qtbot.addWidget(bar)
+    bar.show()
+    first = bar.add_rule(FilterRule(value="first"))
+    second = bar.add_rule(FilterRule(value="second"))
+    third = bar.add_rule(FilterRule(value="third"))
+    second.summary_button.click()
+    assert bar.other_rules_label.text() == "2 other rules hidden"
+    second.remove_button.click()
+    assert bar._editors.isHidden() and bar.other_rules_label.isHidden()
+    assert not first.isHidden() and not third.isHidden()
+    assert bar.current_filter().rules == (first.rule(), third.rule())
+
+
+def test_filter_editing_controls_are_localized(qtbot):
+    from syslog_monitor.i18n import set_language
+
+    set_language("de")
+    try:
+        bar = FilterBar()
+        qtbot.addWidget(bar)
+        first = bar.add_rule(FilterRule(value="eins"))
+        bar.add_rule(FilterRule(value="zwei"))
+        first.summary_button.click()
+        assert first.editing_label.text() == "In Bearbeitung"
+        assert first.edit_button.accessibleName() == "Bearbeitung schließen"
+        assert bar.other_rules_label.text() == "1 weitere Regel ausgeblendet"
+    finally:
+        set_language("en")
+
+
+def test_filter_rule_enabled_state_roundtrips_and_legacy_rules_default_to_enabled(qtbot):
+    bar = FilterBar()
+    qtbot.addWidget(bar)
+    bar.restore_state({"rules": [{"value": "legacy"}, {"value": "disabled", "enabled": False}]})
+    first, second = bar.rule_rows
+    assert first.enabled.isChecked()
+    assert not second.enabled.isChecked()
+    assert "dashed" in second.chip.styleSheet()
+    with qtbot.waitSignal(bar.changed, timeout=2000):
+        second.enabled.click()
+    assert second.rule().enabled and "solid" in second.chip.styleSheet()
+    second.enabled.click()
+    restored = FilterBar()
+    qtbot.addWidget(restored)
+    restored.restore_state(bar.state())
+    assert restored.current_filter().rules == (FilterRule(value="legacy"),
+                                                FilterRule(value="disabled", enabled=False))
+    restored.rule_rows[1].enabled.click()
+    assert restored.rule_rows[1].rule().enabled
 
 
 def test_filter_rule_chips_flow_side_by_side_with_embedded_pencil(qtbot):

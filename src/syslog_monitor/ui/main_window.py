@@ -336,9 +336,8 @@ class MainWindow(QMainWindow):
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.table.setStyleSheet(
-            "QTableView { gridline-color: palette(mid); }"
-            "QTableView::item:selected { background-color: #505050; color: #ffffff; "
-            "border-top: 1px solid #303030; border-bottom: 1px solid #303030; }"
+            "QTableView::item { padding-left: 6px; padding-right: 6px; }"
+            "QTableView::item:selected { background-color: #505050; color: #ffffff; }"
         )
         self.table.setToolTip(tr("Ctrl/Shift: select multiple rows. Ctrl+C: copy selection."))
         self.copy_action = QAction(tr("Copy selected rows"), self.table,
@@ -362,7 +361,7 @@ class MainWindow(QMainWindow):
         self.table.setVerticalScrollMode(QAbstractItemView.ScrollPerItem)
         self.table.setWordWrap(False)
         self.table.verticalHeader().setVisible(False)
-        self.table.verticalHeader().setDefaultSectionSize(22)
+        self.table.verticalHeader().setDefaultSectionSize(26)
         header = self.table.horizontalHeader()
         header.setStretchLastSection(True)
         header.setSectionResizeMode(QHeaderView.Interactive)
@@ -370,7 +369,7 @@ class MainWindow(QMainWindow):
         self.column_menu = QMenu(self.table)
         self.column_menu.aboutToShow.connect(self._populate_column_menu)
         header.customContextMenuRequested.connect(self._show_column_menu)
-        for column, width in enumerate((170, 80, 70, 110, 120, 130)):
+        for column, width in enumerate((170, 105, 70, 110, 120, 130)):
             self.table.setColumnWidth(column, width)
         self.log_view = LogView(self.table, self.model, self.queries, self.list_filter,
                                 self.isVisible, self)
@@ -419,6 +418,7 @@ class MainWindow(QMainWindow):
             scroll.setFrameShape(QScrollArea.NoFrame)
             scroll.setWidget(panel)
             scroll.setMinimumWidth(200)
+            panel.editor_opened.connect(lambda area=scroll: area.verticalScrollBar().setValue(0))
             panel.installEventFilter(self)
             scroll.viewport().installEventFilter(self)
             self.rules_splitter.addWidget(section)

@@ -523,8 +523,13 @@ GERMAN_TRANSLATIONS = {
     "This rule must always match, even when rules are combined with OR.":
         "Diese Regel muss immer zutreffen, auch wenn Regeln mit ODER verknüpft sind.",
     "Edit filter rule": "Filterregel bearbeiten",
+    "Editing": "In Bearbeitung",
+    "Close editor": "Bearbeitung schließen",
+    "1 other rule hidden": "1 weitere Regel ausgeblendet",
+    "{count} other rules hidden": "{count} weitere Regeln ausgeblendet",
     "Remove filter rule": "Filterregel entfernen",
     "Edit highlight rule": "Markierungsregel bearbeiten",
+    "Select and edit this highlight": "Diese Markierung auswählen und bearbeiten",
     "Remove highlight rule": "Markierungsregel entfernen",
     "Hide filter options": "Filteroptionen ausblenden",
     "Find previous (newer) match for the selected highlight": "Vorherigen (neueren) Treffer der ausgewählten Markierung suchen",

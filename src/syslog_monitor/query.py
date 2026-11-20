@@ -181,6 +181,7 @@ class FilterRule:
     case_sensitive: bool = False
     whole_word: bool = False
     regex: bool = False
+    enabled: bool = True
 
     def __post_init__(self) -> None:
         if self.field not in RULE_FIELDS or self.operator not in RULE_OPERATORS:
@@ -188,7 +189,7 @@ class FilterRule:
         if self.operator in ("words", "not_words") and self.field != "text":
             raise ValueError("Word search is only available for Text (all fields).")
         if not all(isinstance(value, bool) for value in (self.required, self.case_sensitive,
-                                                        self.whole_word, self.regex)):
+                                                        self.whole_word, self.regex, self.enabled)):
             raise ValueError("Invalid filter rule options")
 
     @property
@@ -348,7 +349,7 @@ def build_where(f: EventFilter) -> tuple[str, list]:
     rule_clauses = []
     rule_params = []
     for rule in f.rules:
-        if not rule.value.strip():
+        if not rule.enabled or not rule.value.strip():
             continue
         if rule.operator in ("words", "not_words"):
             query = fts_query(rule.value)

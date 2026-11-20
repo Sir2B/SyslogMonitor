@@ -108,7 +108,7 @@ Your layout, filters, column visibility, and zoom are saved.
 ## Storage and privacy
 
 Logs and settings are stored locally in `%LOCALAPPDATA%\SyslogMonitor`.
-By default, logs are kept for **30 days** in a **1 GiB live database**. Older messages
+By default, logs are kept for **30 days** in a **2 GiB live database**. Older messages
 are moved into a compressed **archive (4 GiB)** instead of being deleted; xz makes them
 about 35 times smaller. Choose an archive in the **Live data** selector next to the time range to view it.
 Change these limits in **Settings**; the oldest archive file is deleted when the archive

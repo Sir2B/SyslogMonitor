@@ -36,10 +36,12 @@ class HighlightRow(QWidget):
         self.summary_button.setToolButtonStyle(Qt.ToolButtonTextOnly)
         self.summary_button.setCheckable(True)
         self.summary_button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        self.summary_button.setToolTip(tr("Select this highlight for match navigation"))
+        self.summary_button.setToolTip(tr("Select and edit this highlight"))
         self.edit_button = QToolButton(text="✎")
         self.edit_button.setFixedSize(20, 20)
+        self.edit_button.setCheckable(True)
         self.edit_button.setToolTip(tr("Edit highlight rule"))
+        self.edit_button.setAccessibleName(tr("Edit highlight rule"))
         self.enabled = QCheckBox(tr("Enabled"), checked=rule.enabled)
         self.popup_checkbox = QCheckBox(tr("Popup"), checked=rule.popup)
         self.value = QLineEdit(rule.text, clearButtonEnabled=True)
@@ -56,11 +58,15 @@ class HighlightRow(QWidget):
         self.count_label.setToolTip(tr("Counting matches…"))
         self.chip = QWidget(self)
         self.chip.setObjectName("highlight_chip")
+        self.editing_label = QLabel(tr("Editing"))
+        self.editing_label.setStyleSheet("font-weight: bold; color: palette(highlight);")
+        self.editing_label.hide()
         chip_layout = QHBoxLayout(self.chip)
         chip_layout.setContentsMargins(3, 0, 3, 0)
         chip_layout.setSpacing(2)
         chip_layout.addWidget(self.summary_button, 1)
         chip_layout.addWidget(self.count_label)
+        chip_layout.addWidget(self.editing_label)
         chip_layout.addWidget(self.edit_button)
         self.up_button = QToolButton(text="↑")
         self.up_button.setToolTip(tr("Move up (higher priority)"))
@@ -113,6 +119,15 @@ class HighlightRow(QWidget):
         self.summary_button.setChecked(selected)
         self._refresh_summary()
 
+    def set_editing(self, editing: bool) -> None:
+        self.edit_button.setChecked(editing)
+        self.edit_button.setText("✓" if editing else "✎")
+        label = tr("Close editor") if editing else tr("Edit highlight rule")
+        self.edit_button.setToolTip(label)
+        self.edit_button.setAccessibleName(label)
+        self.editing_label.setVisible(editing)
+        self._refresh_summary()
+
     def _refresh_summary(self) -> None:
         text = self.value.text().strip() or tr("Empty highlight")
         if self.value.text().strip():
@@ -120,7 +135,7 @@ class HighlightRow(QWidget):
             if self.match_options.error():
                 text += f" · ⚠ {tr('invalid regex')}"
         self.summary_button.setText(text)
-        border = "2px" if self._selected else "1px"
+        border = "3px" if self.edit_button.isChecked() else "2px" if self._selected else "1px"
         style = "solid" if self.enabled.isChecked() else "dashed"
         self.summary_button.setStyleSheet("QToolButton { text-align: left; border: none; padding: 3px 5px; }")
         self.chip.setStyleSheet(
@@ -145,6 +160,7 @@ class HighlightRow(QWidget):
 
 class HighlightPanel(QWidget):
     changed = Signal()
+    editor_opened = Signal()
     selected_rule_changed = Signal(str)
     find_requested = Signal(object, bool)
 
@@ -168,13 +184,14 @@ class HighlightPanel(QWidget):
         self.setToolTip(tr("The highest-priority matching rule determines the color."))
         self._flow_layout = FlowLayout()
         outer.addLayout(self._flow_layout)
+        self.other_rules_label = QLabel(self)
         self._empty_editor = QWidget()
         self._editors = QStackedWidget()
         self._editors.addWidget(self._empty_editor)
         self._editors.hide()
         outer.addWidget(self._editors)
         outer.addStretch(1)
-        self.add_rule_button.clicked.connect(lambda: self.add_rule())
+        self.add_rule_button.clicked.connect(self._add_and_edit_rule)
         self.previous_button.clicked.connect(lambda: self._find_selected(newer=True))
         self.next_button.clicked.connect(self._find_selected)
         self._rebuild_flow()
@@ -182,6 +199,11 @@ class HighlightPanel(QWidget):
 
     def rules(self) -> tuple[HighlightRule, ...]:
         return tuple(row.rule() for row in self.rule_rows)
+
+    def _add_and_edit_rule(self) -> None:
+        row = self.add_rule()
+        self.edit_rule(row)
+        row.value.setFocus()
 
     def active_rules(self) -> tuple[HighlightRule, ...]:
         return active_highlights(self.rules())
@@ -226,9 +248,9 @@ class HighlightPanel(QWidget):
         row = HighlightRow(rule, self)
         self.rule_rows.append(row)
         self._editors.addWidget(row.editor)
-        row.changed.connect(self.changed)
+        row.changed.connect(self._row_changed)
         row.remove_requested.connect(lambda: self.remove_rule(row))
-        row.select_requested.connect(lambda: self.select_rule(row))
+        row.select_requested.connect(lambda: self.edit_rule(row))
         row.edit_requested.connect(lambda: self.edit_rule(row))
         row.move_up_requested.connect(lambda: self.move_rule(row, -1))
         row.move_down_requested.connect(lambda: self.move_rule(row, 1))
@@ -238,10 +260,17 @@ class HighlightPanel(QWidget):
         self.changed.emit()
         return row
 
+    def _row_changed(self) -> None:
+        self._update_navigation_buttons()
+        self.changed.emit()
+
     def remove_rule(self, row: HighlightRow) -> None:
         old_index = self.rule_rows.index(row)
         was_selected = row is self.selected_row
         was_editing = self._editors.currentWidget() is row.editor
+        if was_editing:
+            self._editors.setCurrentWidget(self._empty_editor)
+            self._editors.hide()
         self._editors.removeWidget(row.editor)
         row.editor.deleteLater()
         self.rule_rows.remove(row)
@@ -249,9 +278,6 @@ class HighlightPanel(QWidget):
         row.hide()
         row.deleteLater()
         self._update_buttons()
-        if was_editing:
-            self._editors.setCurrentWidget(self._empty_editor)
-            self._editors.hide()
         if was_selected:
             replacement = self.rule_rows[min(old_index, len(self.rule_rows) - 1)] if self.rule_rows else None
             self.select_rule(replacement)
@@ -261,16 +287,19 @@ class HighlightPanel(QWidget):
         if self._editors.currentWidget() is row.editor:
             self._editors.setCurrentWidget(self._empty_editor)
             self._editors.hide()
-            row.edit_button.setToolTip(tr("Edit highlight rule"))
+            row.set_editing(False)
+            self._rebuild_flow()
             return
         for current in self.rule_rows:
             if self._editors.currentWidget() is current.editor:
-                current.edit_button.setToolTip(tr("Edit highlight rule"))
+                current.set_editing(False)
                 break
         self.select_rule(row)
         self._editors.setCurrentWidget(row.editor)
         self._editors.show()
-        row.edit_button.setToolTip(tr("Hide highlight options"))
+        row.set_editing(True)
+        self._rebuild_flow()
+        self.editor_opened.emit()
 
     def select_rule(self, row: HighlightRow | None) -> None:
         self.selected_row = row
@@ -299,8 +328,22 @@ class HighlightPanel(QWidget):
     def _rebuild_flow(self) -> None:
         while self._flow_layout.count():
             self._flow_layout.takeAt(0)
-        for widget in (self.add_rule_button, *self.rule_rows, self.previous_button,
-                       self.next_button, self.summary):
+        editing = next((row for row in self.rule_rows
+                        if self._editors.currentWidget() is row.editor), None)
+        controls = (self.add_rule_button, self.previous_button, self.next_button, self.summary)
+        for row in self.rule_rows:
+            row.setVisible(editing is None or row is editing)
+        for widget in controls:
+            widget.setVisible(editing is None)
+        self.other_rules_label.setVisible(editing is not None and len(self.rule_rows) > 1)
+        if editing is not None:
+            count = len(self.rule_rows) - 1
+            self.other_rules_label.setText(
+                tr("1 other rule hidden") if count == 1 else tr("{count} other rules hidden", count=count))
+            widgets = (editing, self.other_rules_label) if count else (editing,)
+        else:
+            widgets = (self.add_rule_button, *self.rule_rows, *controls[1:])
+        for widget in widgets:
             self._flow_layout.addWidget(widget)
 
     def _update_buttons(self) -> None:

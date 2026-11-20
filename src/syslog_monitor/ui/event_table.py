@@ -2,14 +2,78 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPalette
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QTableView, QWidget
+from PySide6.QtCore import QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPalette
+from PySide6.QtWidgets import (
+    QApplication, QHBoxLayout, QLabel, QPushButton, QStyle, QStyledItemDelegate,
+    QStyleOptionViewItem, QTableView, QWidget,
+)
 
+from syslog_monitor.events import SeverityClass
 from syslog_monitor.i18n import tr
+from syslog_monitor.ui.event_model import SEVERITY_CLASS_ROLE
 from syslog_monitor.ui.formatting import format_count
 
 NEWER_COUNT_LIMIT = 10_000
+
+SEVERITY_BADGE_COLORS = {
+    SeverityClass.ERROR: QColor("#aa2638"),
+    SeverityClass.WARNING: QColor("#805400"),
+    SeverityClass.INFO: QColor("#176a9b"),
+    SeverityClass.DEBUG: QColor("#52616f"),
+    SeverityClass.UNKNOWN: QColor("#625a6a"),
+}
+
+
+class EventCellDelegate(QStyledItemDelegate):
+    def paint(self, painter, option, index) -> None:
+        super().paint(painter, option, index)
+        self._paint_separator(painter, option)
+
+    @staticmethod
+    def _paint_separator(painter, option) -> None:
+        color = option.palette.color(QPalette.Text)
+        color.setAlpha(24)
+        painter.save()
+        painter.setClipRect(option.rect)
+        painter.setPen(color)
+        painter.drawLine(option.rect.bottomLeft(), option.rect.bottomRight())
+        painter.restore()
+
+
+class SeverityBadgeDelegate(EventCellDelegate):
+    def paint(self, painter, option, index) -> None:
+        item = QStyleOptionViewItem(option)
+        self.initStyleOption(item, index)
+        text = item.text
+        item.text = ""
+        style = item.widget.style() if item.widget else QApplication.style()
+        style.drawControl(QStyle.CE_ItemViewItem, item, painter, item.widget)
+        self._paint_separator(painter, item)
+
+        available = item.rect.adjusted(4, 2, -4, -2)
+        if available.width() <= 12 or available.height() <= 0:
+            return
+        font = QFont(item.font)
+        font.setBold(True)
+        metrics = QFontMetrics(font)
+        text = metrics.elidedText(text, Qt.ElideRight, available.width() - 12)
+        if not text:
+            return
+        width = min(available.width(), metrics.horizontalAdvance(text) + 12)
+        height = min(available.height(), metrics.height() + 4)
+        badge = QRectF(available.x(), available.y() + (available.height() - height) / 2, width, height)
+        color = SEVERITY_BADGE_COLORS[SeverityClass(index.data(SEVERITY_CLASS_ROLE))]
+        painter.save()
+        painter.setClipRect(item.rect)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(color)
+        painter.drawRoundedRect(badge, 4, 4)
+        painter.setFont(font)
+        painter.setPen(QColor("#ffffff"))
+        painter.drawText(badge, Qt.AlignCenter, text)
+        painter.restore()
 
 
 class NewerBanner(QWidget):
@@ -74,6 +138,9 @@ class EventTable(QTableView):
         self.banner = NewerBanner(self)
         self.banner.hide()
         self._banner_visible = False
+        self.setShowGrid(False)
+        self.setItemDelegate(EventCellDelegate(self))
+        self.setItemDelegateForColumn(1, SeverityBadgeDelegate(self))
 
     @property
     def banner_visible(self) -> bool:

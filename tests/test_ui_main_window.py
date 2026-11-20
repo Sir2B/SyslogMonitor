@@ -305,11 +305,80 @@ def test_rules_height_grows_to_three_rows_then_scrolls_and_shrinks(qtbot, window
     qtbot.waitUntil(lambda: window.rules_splitter.height() <= initial_height)
 
 
+@pytest.mark.parametrize("existing", [0, 12])
+def test_new_rule_close_buttons_are_visible_in_main_window(qtbot, window, existing):
+    window.resize(1300, 750)
+    for panel, scroll in ((window.filter_bar, window.filters_scroll),
+                          (window.highlights, window.highlights_scroll)):
+        for index in range(existing):
+            if panel is window.filter_bar:
+                panel.add_rule(FilterRule(value=f"filter {index}"))
+            else:
+                panel.add_rule(HighlightRule(f"highlight {index}"))
+        panel.add_rule_button.click()
+        row = panel.rule_rows[-1]
+        button = row.edit_button
+        qtbot.waitUntil(lambda: button.isVisible() and not window._rules_height_timer.isActive())
+        qtbot.wait(100)
+        viewport = scroll.viewport()
+        center = button.mapTo(viewport, button.rect().center())
+        assert viewport.rect().contains(center)
+        input_center = row.value.mapTo(viewport, row.value.rect().center())
+        assert viewport.rect().contains(input_center), (
+            scroll.verticalScrollBar().value(), scroll.verticalScrollBar().maximum(),
+            row.editor.geometry(), panel.height(), viewport.height(), button.geometry())
+        qtbot.mouseClick(button, Qt.LeftButton)
+        assert panel._editors.isHidden()
+
+
 def test_close_without_tray_quits_and_saves_state(qtbot, window, tmp_path):
     window.filter_bar.add_rule(FilterRule("text", "words", "persist me"))
     assert window.close()
     state = QSettings(str(tmp_path / "ui.ini"), QSettings.IniFormat)
     assert "persist me" in state.value("filters")
+
+
+def test_disabling_filter_updates_table_and_saved_state(qtbot, window):
+    send(window, "<134>Nov  6 00:00:00 client app: disk event")
+    send(window, "<134>Nov  6 00:00:00 client app: network event")
+    qtbot.waitUntil(lambda: window.model.rowCount() == 2)
+    row = window.filter_bar.add_rule(FilterRule(value="disk"))
+    qtbot.waitUntil(lambda: window.model.rowCount() == 1, timeout=5000)
+    row.enabled.click()
+    qtbot.waitUntil(lambda: window.model.rowCount() == 2, timeout=5000)
+    window._save_ui_state()
+    row.enabled.click()
+    qtbot.waitUntil(lambda: window.model.rowCount() == 1, timeout=5000)
+    window._restore_ui_state()
+    assert not window.filter_bar.rule_rows[0].enabled.isChecked()
+    qtbot.waitUntil(lambda: window.model.rowCount() == 2, timeout=5000)
+
+
+def test_hidden_filter_rules_still_apply_during_editing(qtbot, window):
+    send(window, "<134>Nov  6 00:00:00 client app: disk event")
+    send(window, "<134>Nov  6 00:00:00 client app: network event")
+    qtbot.waitUntil(lambda: window.model.rowCount() == 2)
+    active = window.filter_bar.add_rule(FilterRule(value="disk"))
+    edited = window.filter_bar.add_rule(FilterRule("app", "equals", "app"))
+    qtbot.waitUntil(lambda: window.model.rowCount() == 1, timeout=5000)
+    edited.summary_button.click()
+    assert active.isHidden() and window.filter_bar.other_rules_label.text() == "1 other rule hidden"
+    window.refresh_all()
+    qtbot.waitUntil(lambda: window.model.rowCount() == 1, timeout=5000)
+    edited.edit_button.click()
+    assert not active.isHidden()
+    assert window.model.rowCount() == 1
+
+
+def test_table_row_spacing_scales_with_zoom(qtbot, window):
+    assert not window.table.showGrid()
+    assert window.table.verticalHeader().defaultSectionSize() == 26
+    try:
+        window.zoom_controller.set_zoom(1.5)
+        assert window.table.verticalHeader().defaultSectionSize() == 39
+    finally:
+        window.zoom_controller.set_zoom(1.0)
+    assert window.table.verticalHeader().defaultSectionSize() == 26
 
 
 def test_table_columns_can_be_hidden_and_visibility_is_saved(qtbot, window):

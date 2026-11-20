@@ -324,7 +324,7 @@ or the CI runner's temporary directory.
 | **Severity** | Click a group in the colored legend to show only that group: Error, Warning, Info, Debug, or Unknown. Click the only selected group again or click “All” to reset the severity filter. Ctrl+click adds or removes groups. Info includes Notice and Info; Error includes Emergency through Error. Active groups are bold. Counts reflect the active filters. The severity menu also provides individual severities and presets. |
 | **Quick filters** | The **IP**, **Host** and **App** buttons list the sender IPs, host names and applications present in the current time range, with message counts. Check one or more values to show only those; the menu stays open while toggling. “(none)” matches messages without that field. Active quick filters are bold and are saved with the other filters. Right-click a row and choose **Only this sender / host / application** to filter by its value directly. |
 | **Facility** | Separate selector, in addition to severity and text rules. |
-| **Filter rules** | Add rules for text, message, sender/IP, host, or application using contains, does not contain, equals, or does not equal. For “Text (all fields),” “contains all words” and its negative form are also available. Rules appear as compact summaries; click the pencil to edit a rule. Each rule has its own match options (**Aa**, **ab**, **.\***). Combine rules using AND or OR; non-matching messages are hidden. |
+| **Filter rules** | Add rules for text, message, sender/IP, host, or application using contains, does not contain, equals, or does not equal. For “Text (all fields),” “contains all words” and its negative form are also available. New rules open in the editor; click a summary or the pencil to edit an existing rule. While editing, other rules are hidden (but still apply) and their count is shown. Click **✓** to close the editor and restore the list without undoing changes. Uncheck **Enabled** to temporarily disable a rule without deleting it. Each rule has its own match options (**Aa**, **ab**, **.\***). Combine enabled rules using AND or OR; non-matching messages are hidden. |
 | **Select / copy** | Shift+click selects a range; Ctrl+click selects individual rows. Ctrl+A selects all currently loaded rows; Ctrl+C copies the selection. Right-click the table to see these shortcuts in the context menu. Selecting multiple rows automatically disables autoscroll. |
 | **Table columns** | Right-click the table header to show or hide columns. At least one column stays visible, and your selection is saved. |
 | **Zoom** | **Ctrl++** / **Ctrl+-** or **Ctrl+mouse wheel** zooms the interface from 75% to 200%; **Ctrl+0** resets to 100%. The zoom level is saved. |
@@ -409,10 +409,17 @@ or later). Custom highlight colors retain their contrast-aware text.
 The gray background band spans the oldest through newest selected messages.
 A translucent gray band independently marks the currently visible table time span.
 
-Info/Notice rows are light blue; Debug rows are light gray. Their minimap bars are blue
+The message table uses subtle horizontal separators instead of a full grid, with
+extra cell padding and slightly taller rows for readability.
+The Severity column uses colored badges for the severity groups, including an unknown
+badge when no valid severity is available. The full severity name remains available as
+a tooltip if the column is narrow. Info/Notice rows are light blue; Debug rows are light gray. Their minimap bars are blue
 and gray respectively. A scrollable **Highlight** panel appears to the right of the
-filters. Rules appear as color-outlined text rows. Select a rule and use the pencil to
-edit its text, color, enabled state, priority, or popup setting. The **×** on each
+filters. Rules appear as color-outlined text rows. New rules open in the editor; click a
+rule's summary or pencil to select and edit its text, color, enabled state, priority, or
+popup setting. Other rules remain active but are hidden while editing; their count is
+shown. Click **✓** to close the editor and restore the list.
+Disabled filter and highlight rules have dashed outlines. The **×** on each
 highlight or filter chip removes that rule. Use the panel's **▲ / ▼**
 controls to step to newer or older messages matching the selected rule. Drag the divider
 to adjust the width of the two panels. Highlights never hide messages. Text color is
@@ -639,8 +646,9 @@ Data is stored in `%LOCALAPPDATA%\SyslogMonitor\`:
 - `logs\`: rotating application log, 5 × 2 MiB
 - `ui.ini`: window state
 
-Retention defaults to 30 days, the live storage budget to 1 GiB and the archive budget
-to 4 GiB (5 GiB in total); all are configurable. Settings saved with the old 5 GiB live
+Retention defaults to 30 days, the live storage budget to 2 GiB and the archive budget
+to 4 GiB (6 GiB in total); all are configurable. Existing saved budgets are preserved.
+Settings saved with the old 5 GiB live
 default are migrated to 1 GiB live + 4 GiB archive once. If the budget is exceeded, the
 oldest rows are removed until usage falls to 90% of the budget.
 

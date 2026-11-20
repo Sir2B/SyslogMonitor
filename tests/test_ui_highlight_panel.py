@@ -16,6 +16,7 @@ def test_adding_editing_disabling_removing_and_ordering(qtbot):
     second = panel.rule_rows[1]
     assert second.rule().color != first.rule().color
     assert second.value.text() == ""
+    assert panel._editors.currentWidget() is second.editor and second.edit_button.isChecked()
     with qtbot.waitSignal(panel.changed):
         second.value.setText("Watchdog")
     assert "Watchdog" in panel.notification_text()
@@ -73,6 +74,67 @@ def test_highlight_rows_are_compact_until_edited(qtbot):
     assert panel._editors.currentWidget() is row.editor and not panel._editors.isHidden()
     row.edit_button.click()
     assert panel._editors.isHidden()
+    row.summary_button.click()
+    assert panel._editors.currentWidget() is row.editor and row.edit_button.isChecked()
+    assert panel.selected_row is row
+    row.summary_button.click()
+    assert panel._editors.isHidden() and not row.edit_button.isChecked()
+
+
+def test_editing_another_highlight_updates_selection_and_navigation(qtbot):
+    panel = HighlightPanel()
+    qtbot.addWidget(panel)
+    first = panel.rule_rows[0]
+    second = panel.add_rule(HighlightRule("other", enabled=False))
+    first.summary_button.click()
+    assert panel.selected_row is first and first.edit_button.isChecked()
+    second.summary_button.click()
+    assert panel.selected_row is second and second.edit_button.isChecked()
+    assert not first.edit_button.isChecked()
+    assert not panel.next_button.isEnabled()
+    second.enabled.click()
+    assert panel.next_button.isEnabled()
+
+
+def test_highlight_editor_marks_current_rule_and_close_keeps_changes(qtbot):
+    panel = HighlightPanel()
+    qtbot.addWidget(panel)
+    panel.show()
+    first = panel.rule_rows[0]
+    second = panel.add_rule(HighlightRule("other", enabled=False))
+    first.summary_button.click()
+    assert not first.editing_label.isHidden() and second.editing_label.isHidden()
+    assert not first.isHidden() and second.isHidden()
+    assert not panel.other_rules_label.isHidden() and panel.other_rules_label.text() == "1 other rule hidden"
+    assert "3px solid" in first.chip.styleSheet()
+    second.summary_button.click()
+    assert first.editing_label.isHidden() and not second.editing_label.isHidden()
+    assert first.isHidden() and not second.isHidden()
+    assert "3px dashed" in second.chip.styleSheet()
+    second.value.setText("changed")
+    assert "3px dashed" in second.chip.styleSheet()
+    assert second.edit_button.text() == "✓" and second.edit_button.toolTip() == "Close editor"
+    second.edit_button.click()
+    assert panel._editors.isHidden() and second.editing_label.isHidden()
+    assert not first.isHidden() and not second.isHidden() and panel.other_rules_label.isHidden()
+    assert not second.edit_button.isChecked() and "2px dashed" in second.chip.styleSheet()
+    assert second.rule().text == "changed" and not second.rule().enabled
+    assert panel.selected_row is second
+
+
+def test_removing_edited_highlight_restores_other_rules(qtbot):
+    panel = HighlightPanel()
+    qtbot.addWidget(panel)
+    panel.show()
+    first = panel.rule_rows[0]
+    second = panel.add_rule(HighlightRule("second"))
+    third = panel.add_rule(HighlightRule("third"))
+    second.summary_button.click()
+    assert panel.other_rules_label.text() == "2 other rules hidden"
+    second.remove_button.click()
+    assert panel._editors.isHidden() and panel.other_rules_label.isHidden()
+    assert not first.isHidden() and not third.isHidden()
+    assert panel.rules() == (first.rule(), third.rule())
 
 
 def test_popup_notifications_are_selected_per_rule(qtbot):
