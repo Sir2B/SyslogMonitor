@@ -110,7 +110,7 @@ def mode(live: bool) -> tuple[str, str]:
     """(label HTML, tooltip) for the autoscroll state."""
     if live:
         return (f"&nbsp;{_bold('● ' + tr('Autoscroll on'), GREEN)}",
-                tr("The newest messages appear at the top."))
+                tr("Autoscroll follows the newest messages."))
     return (f"&nbsp;{_bold('⏸ ' + tr('Autoscroll off'), AMBER)}",
             tr("Autoscroll is off; receiving and storage continue.\n"
-               "Use the bar above the table to show the newest messages or enable autoscroll."))
+               "Use the bar at the newest end of the table to show the newest messages or enable autoscroll."))

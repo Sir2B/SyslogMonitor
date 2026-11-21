@@ -2,17 +2,18 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPalette
 from PySide6.QtWidgets import (
     QApplication, QHBoxLayout, QLabel, QPushButton, QStyle, QStyledItemDelegate,
-    QStyleOptionViewItem, QTableView, QWidget,
+    QStyleOptionViewItem, QTableView, QToolButton, QWidget,
 )
 
 from syslog_monitor.events import SeverityClass
 from syslog_monitor.i18n import tr
 from syslog_monitor.ui.event_model import SEVERITY_CLASS_ROLE
 from syslog_monitor.ui.formatting import format_count
+from syslog_monitor.ui.icons import navigation_icon
 
 NEWER_COUNT_LIMIT = 10_000
 
@@ -77,7 +78,7 @@ class SeverityBadgeDelegate(EventCellDelegate):
 
 
 class NewerBanner(QWidget):
-    """Pinned first "row" spanning all columns; deliberately not styled like a message."""
+    """Pinned row spanning all columns; deliberately not styled like a message."""
 
     latest_requested = Signal()
     autoscroll_requested = Signal()
@@ -87,11 +88,12 @@ class NewerBanner(QWidget):
         self.setObjectName("newer_banner")
         self.count: int | None = None
         self.new: int | None = None
+        self.newest_first = False
         self.label = QLabel()
         font = QFont(self.label.font())
         font.setBold(True)
         self.label.setFont(font)
-        self.latest_button = QPushButton(tr("▲ Show newest"))
+        self.latest_button = QPushButton(tr("▼ Show newest"))
         self.latest_button.setToolTip(tr("Jump to the newest matching messages once (F5). Autoscroll stays off."))
         self.autoscroll_button = QPushButton(tr("Enable autoscroll"))
         self.autoscroll_button.setToolTip(tr("Jump to the newest messages and keep following new ones."))
@@ -115,11 +117,20 @@ class NewerBanner(QWidget):
             text += " · " + tr("no newer messages")
         elif count is not None:
             shown = lambda n: format_count(n) + ("+" if n >= NEWER_COUNT_LIMIT else "")  # noqa: E731
-            text += " · " + (tr("1 message above") if count == 1
-                             else tr("{count} messages above", count=shown(count)))
+            if self.newest_first:
+                text += " · " + (tr("1 message above") if count == 1
+                                 else tr("{count} messages above", count=shown(count)))
+            else:
+                text += " · " + (tr("1 message below") if count == 1
+                                 else tr("{count} messages below", count=shown(count)))
             if new is not None:
                 text += " · " + tr("{count} new since pausing", count=shown(new))
         self.label.setText(text)
+
+    def set_newest_first(self, value: bool) -> None:
+        self.newest_first = value
+        self.latest_button.setText(tr("▲ Show newest") if value else tr("▼ Show newest"))
+        self.set_count(self.count, self.new)
 
     def paintEvent(self, event) -> None:  # noqa: N802 - Qt naming
         painter = QPainter(self)
@@ -138,9 +149,33 @@ class EventTable(QTableView):
         self.banner = NewerBanner(self)
         self.banner.hide()
         self._banner_visible = False
+        header = self.horizontalHeader()
+        self.header_settings = QToolButton(header)
+        self.header_settings.setAutoRaise(True)
+        self.header_settings.setPopupMode(QToolButton.InstantPopup)
+        self.header_settings.setIcon(navigation_icon("settings", self.palette()))
+        self.header_settings.setToolTip(tr("Table settings and columns"))
+        self.header_settings.setAccessibleName(tr("Table settings and columns"))
+        header.installEventFilter(self)
         self.setShowGrid(False)
         self.setItemDelegate(EventCellDelegate(self))
         self.setItemDelegateForColumn(1, SeverityBadgeDelegate(self))
+
+    def eventFilter(self, watched, event) -> bool:
+        if watched is self.horizontalHeader() and event.type() == QEvent.Resize and hasattr(self, "header_settings"):
+            self._position_header_settings()
+        return super().eventFilter(watched, event)
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.PaletteChange and hasattr(self, "header_settings"):
+            self.header_settings.setIcon(navigation_icon("settings", self.palette()))
+
+    def _position_header_settings(self) -> None:
+        header = self.horizontalHeader()
+        width = self.header_settings.sizeHint().width()
+        self.header_settings.setGeometry(max(0, header.width() - width), 0, width, header.height())
+        self.header_settings.raise_()
 
     @property
     def banner_visible(self) -> bool:
@@ -153,20 +188,32 @@ class EventTable(QTableView):
         self.banner.setVisible(visible)
         self.updateGeometries()
 
+    def set_newest_first(self, value: bool) -> None:
+        self.banner.set_newest_first(value)
+        if self._banner_visible:
+            self.updateGeometries()
+
     def updateGeometries(self) -> None:  # noqa: N802 - Qt naming
         super().updateGeometries()
+        if hasattr(self, "header_settings"):
+            self._position_header_settings()
         if not self._banner_visible:
             return
-        # QTableView resets the margins and places the header above the viewport; insert the banner between.
         margins = self.viewportMargins()
         header = self.horizontalHeader()
         header_height = header.height() if not header.isHidden() else 0
         height = self.banner.sizeHint().height()
-        self.setViewportMargins(margins.left(), header_height + height, margins.right(), margins.bottom())
-        contents = self.contentsRect()
+        if self.banner.newest_first:
+            self.setViewportMargins(margins.left(), header_height + height, margins.right(), 0)
+        else:
+            self.setViewportMargins(margins.left(), margins.top(), margins.right(), height)
         viewport = self.viewport().geometry()
         left, width = viewport.left(), viewport.width()
-        if header_height:
-            header.setGeometry(left, contents.top(), width, header_height)
-        self.banner.setGeometry(left, contents.top() + header_height, width, height)
+        if self.banner.newest_first:
+            top = self.contentsRect().top()
+            if header_height:
+                header.setGeometry(left, top, width, header_height)
+            self.banner.setGeometry(left, top + header_height, width, height)
+        else:
+            self.banner.setGeometry(left, viewport.bottom() + 1, width, height)
         self.banner.raise_()

@@ -3,6 +3,7 @@
 import time
 import csv
 import io
+import pytest
 from conftest import BASE_MS, make_event
 from PySide6.QtCore import QSettings, Qt
 from PySide6.QtWidgets import QApplication
@@ -14,9 +15,59 @@ from syslog_monitor.ui.query_worker import QueryClient
 from ui_test_helpers import FAST, click_severity, isolated_firewall_checker, send
 
 
+def test_banner_tracks_message_order_and_default(qtbot, window, caplog):
+    table, banner = window.table, window.newer_banner
+    assert not window._ui_state.contains("newest_first")
+    assert window.model.newest_first
+    send(window, *[f"<14>row-{i}" for i in range(80)])
+    qtbot.waitUntil(lambda: window.model.rowCount() == 80)
+    window.set_live(False)
+
+    def assert_banner_position(newest_first):
+        viewport = table.viewport().geometry()
+        header = table.horizontalHeader().geometry()
+        assert banner.width() == viewport.width()
+        if newest_first:
+            assert banner.geometry().top() == header.bottom() + 1
+            assert banner.geometry().bottom() + 1 == viewport.top()
+        else:
+            assert header.bottom() < viewport.top()
+            assert banner.geometry().top() == viewport.bottom() + 1
+
+    assert_banner_position(True)
+    window._set_message_order(False)
+    assert not window._live
+    assert_banner_position(False)
+    viewport_height = table.viewport().height()
+    for _ in range(5):
+        table.updateGeometries()
+    assert table.viewport().height() == viewport_height
+    window.resize(window.width() - 150, window.height() - 100)
+    qtbot.waitUntil(lambda: banner.width() == table.viewport().width())
+    assert_banner_position(False)
+    window._restore_ui_state()
+    assert not window.model.newest_first
+    assert_banner_position(False)
+    window._set_message_order(True)
+    assert_banner_position(True)
+    window._ui_state.remove("newest_first")
+    window._restore_ui_state()
+    assert window.model.newest_first
+    window._ui_state.setValue("newest_first", "invalid")
+    window._restore_ui_state()
+    assert window.model.newest_first and "Invalid stored message order" in caplog.text
+    window._set_message_order(False)
+    assert_banner_position(False)
+    window.set_live(True)
+    assert banner.isHidden()
+    assert table.viewportMargins().bottom() == 0
+    assert table.viewport().height() > 0
+
+
 def test_newer_banner_row_replaces_sidebar_scroll_controls(qtbot, window):
     from PySide6.QtWidgets import QToolBar
 
+    window._set_message_order(False)
     assert not window.findChildren(QToolBar)
     tools = window.log_page.layout().itemAt(0).layout()
     assert tools.itemAt(0).widget() is window.tools_group
@@ -28,16 +79,15 @@ def test_newer_banner_row_replaces_sidebar_scroll_controls(qtbot, window):
     window.set_live(False)
     assert window.table.banner_visible and not banner.isHidden()
     header = window.table.horizontalHeader()
-    assert banner.geometry().top() >= header.geometry().bottom()
     assert header.geometry().top() <= window.table.contentsRect().top()
     assert banner.width() == window.table.viewport().width()
-    assert window.table.viewport().geometry().top() >= banner.geometry().bottom()
+    assert banner.geometry().top() == window.table.viewport().geometry().bottom() + 1
     qtbot.waitUntil(lambda: banner.count == 0)
     assert "no newer messages" in banner.label.text()
     send(window, "<14>third", "<14>fourth")
     qtbot.waitUntil(lambda: banner.count == 2, timeout=5000)
     assert banner.new == 2
-    assert "2 messages above" in banner.label.text() and "2 new since pausing" in banner.label.text()
+    assert "2 messages below" in banner.label.text() and "2 new since pausing" in banner.label.text()
     assert window.model.rowCount() == 2
     banner.latest_button.click()
     qtbot.waitUntil(lambda: window.model.rowCount() == 4)
@@ -49,12 +99,13 @@ def test_newer_banner_row_replaces_sidebar_scroll_controls(qtbot, window):
     qtbot.waitUntil(lambda: window.model.rowCount() == 84, timeout=5000)
     bar = window.table.verticalScrollBar()
     qtbot.waitUntil(lambda: bar.maximum() > 0)
-    bar.setValue(bar.maximum())  # scrolling into history pauses autoscroll
-    above = window.table.rowAt(0)
-    assert not window._live and above > 0
-    qtbot.waitUntil(lambda: banner.count == above and banner.new == 0, timeout=5000)
+    bar.setValue(0)  # scrolling into history pauses autoscroll
+    last = window.table.rowAt(window.table.viewport().height() - 1)
+    below = window.model.rowCount() - last - 1
+    assert not window._live and below > 0
+    qtbot.waitUntil(lambda: banner.count == below and banner.new == 0, timeout=5000)
     send(window, "<14>late")
-    qtbot.waitUntil(lambda: banner.count == above + 1 and banner.new == 1, timeout=5000)
+    qtbot.waitUntil(lambda: banner.count == below + 1 and banner.new == 1, timeout=5000)
     window.clear_view()
     assert window._live and not window.table.banner_visible
 
@@ -73,6 +124,7 @@ def test_query_errors_from_old_selection_generation_are_discarded(qapp, store):
 
 
 def test_go_to_latest_is_one_shot_and_autoscroll_is_independent(qtbot, window):
+    window._set_message_order(False)
     send(window, "<14>oldest", "<14>newest")
     qtbot.waitUntil(lambda: window.model.rowCount() == 2)
     window.set_live(False)
@@ -80,7 +132,7 @@ def test_go_to_latest_is_one_shot_and_autoscroll_is_independent(qtbot, window):
     window.latest_action.trigger()
     qtbot.waitUntil(lambda: window.current_page == "logs" and not window.queries.busy)
     assert not window.live_action.isChecked()
-    assert window.model.row_at(0).message == "newest"
+    assert window.model.row_at(window.model.rowCount() - 1).message == "newest"
     send(window, "<14>arrived while not following")
     qtbot.wait(200)
     assert window.model.rowCount() == 2
@@ -90,7 +142,7 @@ def test_go_to_latest_is_one_shot_and_autoscroll_is_independent(qtbot, window):
     window.live_action.setChecked(True)
     send(window, "<14>autoscrolled")
     qtbot.waitUntil(lambda: window.model.rowCount() == 4)
-    assert window.model.row_at(0).message == "autoscrolled"
+    assert window.model.row_at(window.model.rowCount() - 1).message == "autoscrolled"
 
 
 def test_clickable_severity_groups_combine_and_reset(qtbot, window):
@@ -148,14 +200,135 @@ def test_severity_click_preserves_rules_facility_and_search(qtbot, window):
 
 
 def test_live_view_shows_new_messages(qtbot, window):
+    window._set_message_order(False)
     send(window, "<11>1 - h1 app - - - disk failure", "<14>1 - h2 web - - - request ok")
     qtbot.waitUntil(lambda: window.model.rowCount() == 2, timeout=5000)
-    assert window.model.row_at(0).message == "request ok"
+    assert window.model.row_at(1).message == "request ok"
     qtbot.waitUntil(lambda: window.minimap.histogram is not None and window.minimap.histogram.total == 2,
                     timeout=5000)
     assert "Error 1" in window.legend.text()
     qtbot.waitUntil(lambda: "stored 2" in window.counter_label.text(), timeout=5000)
     assert "Live:" in window.counter_label.text()
+
+
+def test_newest_at_bottom_and_live_follows_until_scrolling_up(qtbot, window):
+    window._set_message_order(False)
+    send(window, *[f"<14>ordered-{i:03d}" for i in range(90)])
+    qtbot.waitUntil(lambda: window.model.rowCount() == 90)
+    bar = window.table.verticalScrollBar()
+    qtbot.waitUntil(lambda: bar.maximum() > 0 and bar.value() == bar.maximum())
+    assert window._live
+    assert window.model.row_at(0).message == "ordered-000"
+    assert window.model.row_at(89).message == "ordered-089"
+    send(window, "<14>live-last")
+    qtbot.waitUntil(lambda: window.model.rowCount() == 91)
+    qtbot.waitUntil(lambda: bar.value() == bar.maximum())
+    assert window._live and window.model.row_at(90).message == "live-last"
+    bar.setValue(0)
+    assert not window._live
+    send(window, "<14>paused-last")
+    qtbot.waitUntil(lambda: window.newer_banner.new == 1, timeout=5000)
+    assert window.model.rowCount() == 91 and bar.value() == 0
+    window.newer_banner.latest_button.click()
+    qtbot.waitUntil(lambda: window.model.rowCount() == 92 and bar.value() == bar.maximum())
+    assert not window._live and window.model.row_at(91).message == "paused-last"
+
+
+def test_switch_order_preserves_selection_and_live_behaviour(qtbot, window):
+    window._set_message_order(False)
+    send(window, *[f"<14>ordered-{i:03d}" for i in range(90)])
+    qtbot.waitUntil(lambda: window.model.rowCount() == 90)
+    window.table.selectRow(89)
+    selected = window.model.row_at(89).cursor
+    assert window._live
+    window._set_message_order(True)
+    assert window._live
+    assert window.table.verticalScrollBar().value() == 0
+    assert window.model.row_at(0).message == "ordered-089"
+    assert window.model.row_at(window.table.currentIndex().row()).cursor == selected
+    send(window, "<14>live-on-top")
+    qtbot.waitUntil(lambda: window.model.rowCount() == 91)
+    assert window._live and window.model.row_at(0).message == "live-on-top"
+    bar = window.table.verticalScrollBar()
+    qtbot.waitUntil(lambda: bar.maximum() > 0)
+    bar.setValue(min(10, bar.maximum()))
+    assert not window._live
+    qtbot.waitUntil(lambda: window.newer_banner.count is not None)
+    assert "above" in window.newer_banner.label.text()
+    selected = window.model.row_at(window.table.currentIndex().row()).cursor
+    window._set_message_order(False)
+    assert not window._live and window.model.row_at(90).message == "live-on-top"
+    assert window.model.row_at(window.table.currentIndex().row()).cursor == selected
+    assert window._ui_state.value("newest_first") is False
+    window._ui_state.setValue("newest_first", True)
+    window._restore_ui_state()
+    assert window.model.newest_first and not window._live
+
+
+def test_settings_icon_opens_header_menu_with_left_click(qtbot, window):
+    from PySide6.QtCore import QTimer
+
+    button = window.table.header_settings
+    assert button.isVisible() and not button.icon().isNull()
+    assert button.accessibleName() and button.toolTip()
+    header = window.table.horizontalHeader()
+    assert header.rect().contains(button.geometry())
+    shown = []
+    window.column_menu.aboutToShow.connect(lambda: shown.append(True))
+    QTimer.singleShot(100, window.column_menu.close)
+    qtbot.mouseClick(button, Qt.LeftButton)
+    assert shown and any(action.text() == "Message order" for action in window.column_menu.actions())
+    order_menu = next(action.menu() for action in window.column_menu.actions()
+                      if action.text() == "Message order")
+    bottom, top = order_menu.actions()
+    assert top.isChecked() and not bottom.isChecked()
+    bottom.trigger()
+    assert not window.model.newest_first and window._ui_state.value("newest_first") is False
+    window._populate_column_menu()
+    order_menu = next(action.menu() for action in window.column_menu.actions()
+                      if action.text() == "Message order")
+    bottom, top = order_menu.actions()
+    assert bottom.isChecked() and not top.isChecked()
+    top.trigger()
+    assert window.model.newest_first and window._ui_state.value("newest_first") is True
+    window.resize(window.width() - 150, window.height())
+    qtbot.waitUntil(lambda: button.geometry().right() == header.width() - 1)
+
+
+@pytest.mark.parametrize("newest_first", [False, True])
+def test_paging_preserves_visible_row_when_window_is_trimmed(qtbot, window, newest_first):
+    from syslog_monitor.query import EventRow
+    from syslog_monitor.ui.event_model import TIME_DIFF_COLUMN
+
+    def rows(ids):
+        return [EventRow(i, i, "192.0.2.1", 1, 6, "h", "app", None, f"line {i}", "")
+                for i in ids]
+
+    window.set_live(False)
+    window._set_message_order(newest_first)
+    window.queries.new_generation()
+    window.log_view.cancel()
+    for timer in window._timers:
+        timer.stop()
+    model = window.model
+    model.max_rows = 50
+    model.reset_rows(rows(range(100, 50, -1)), has_older=True, has_newer=False)
+    bar = window.table.verticalScrollBar()
+    qtbot.waitUntil(lambda: bar.maximum() >= 5)
+    window.log_view._scroll_to(15 if newest_first else 5)
+    first = window.table.rowAt(0)
+    anchor = model.row_at(first).id
+    window.log_view._apply_older(rows(range(50, 40, -1)))
+    assert model.rowCount() == 50 and model.has_newer
+    assert model.row_at(window.table.rowAt(0)).id == anchor
+    assert [model.row_at(0).id, model.row_at(49).id] == ([90, 41] if newest_first else [41, 90])
+    assert model.index(49 if newest_first else 0, TIME_DIFF_COLUMN).data() == ""
+    assert model.index(10, TIME_DIFF_COLUMN).data() == "1 ms"
+    window.log_view._apply_newer(rows(range(100, 90, -1)))
+    assert model.row_at(window.table.rowAt(0)).id == anchor
+    assert [model.row_at(0).id, model.row_at(49).id] == ([100, 51] if newest_first else [51, 100])
+    assert model.index(49 if newest_first else 0, TIME_DIFF_COLUMN).data() == ""
+    assert model.index(0 if newest_first else 49, TIME_DIFF_COLUMN).data() == "1 ms"
 
 
 def test_multiple_selection_and_copy_full_messages(qtbot, window):
@@ -220,7 +393,7 @@ def test_pause_keeps_storing_and_live_resumes(qtbot, window):
 
 def test_details_and_paging_and_jump(qtbot, window):
     total = PAGE_SIZE + 150
-    window.live_action.setChecked(False)  # avoid live prepends racing with the page load
+    window.live_action.setChecked(False)  # avoid live updates racing with the page load
     send(window, *[f"<14>1 - h app - - - line {i}" for i in range(total)])
     qtbot.waitUntil(lambda: window.service.snapshot().persisted == total, timeout=10000)
     window.refresh_all()
@@ -251,11 +424,13 @@ def test_scrolling_away_pauses_live_view(qtbot, window):
     assert "Autoscroll off" in window.mode_label.text()
 
 
-def test_minimap_visible_range_tracks_table_scroll_resize_and_empty_view(qtbot, window, monkeypatch):
+@pytest.mark.parametrize("newest_first", [False, True])
+def test_minimap_visible_range_tracks_table_scroll_resize_and_empty_view(qtbot, window, monkeypatch, newest_first):
     from PySide6.QtCore import QItemSelectionModel
 
     from syslog_monitor import receiver
 
+    window._set_message_order(newest_first)
     start = time.time_ns() // 1_000_000 - 200_000
     timestamps = iter(start + index * 1000 for index in range(200))
     monkeypatch.setattr(receiver, "now_ms", lambda: next(timestamps))
@@ -269,22 +444,28 @@ def test_minimap_visible_range_tracks_table_scroll_resize_and_empty_view(qtbot, 
         last = window.table.rowAt(window.table.viewport().height() - 1)
         if last < 0:
             last = window.model.rowCount() - 1
-        return (window.model.row_at(last).received_at, window.model.row_at(first).received_at)
+        return tuple(sorted((window.model.row_at(first).received_at, window.model.row_at(last).received_at)))
+
+    def timestamp_at(row):
+        return start + (199 - row if newest_first else row) * 1000
 
     qtbot.waitUntil(lambda: window.minimap.visible_range == expected_bounds())
     assert window.minimap.visible_range[0] > start
     assert window.minimap.selected_times == ()
     window.table.selectRow(5)
-    assert window.minimap.selected_times == (start + 194_000,)
+    assert window.minimap.selected_times == (timestamp_at(5),)
     window.table.verticalScrollBar().setValue(50)
     qtbot.waitUntil(lambda: window.minimap.visible_range == expected_bounds())
-    assert window.minimap.visible_range[1] == start + 149_000
-    assert window.minimap.selected_times == (start + 194_000,)
+    if not newest_first:
+        assert window.minimap.visible_range[0] == timestamp_at(50)
+    else:
+        assert window.minimap.visible_range[1] == timestamp_at(50)
+    assert window.minimap.selected_times == (timestamp_at(5),)
     window.table.selectionModel().select(
         window.model.index(50, 0), QItemSelectionModel.ClearAndSelect | QItemSelectionModel.Rows)
     window.table.selectionModel().select(
         window.model.index(60, 0), QItemSelectionModel.Select | QItemSelectionModel.Rows)
-    assert window.minimap.selected_times == (start + 139_000, start + 149_000)
+    assert window.minimap.selected_times == tuple(sorted((timestamp_at(50), timestamp_at(60))))
     window.table.clearSelection()
     assert window.minimap.selected_times == ()
     window.splitter.setSizes([150, 500])

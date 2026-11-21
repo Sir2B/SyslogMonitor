@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 
-from PySide6.QtCore import QEvent, QObject, QTimer, Signal
+from PySide6.QtCore import QEvent, QItemSelectionModel, QObject, QTimer, Signal
 from PySide6.QtWidgets import QAbstractItemView
 
 from syslog_monitor.query import Cursor, EventFilter
@@ -26,9 +26,9 @@ def _now_ms() -> int:
 class LogView(QObject):
     """Keeps the table model in sync with storage.
 
-    While following (autoscroll on) new rows are prepended on every :meth:`tick`;
-    otherwise the view stays put and the banner above the first row counts what
-    is newer. The owner reacts to :attr:`live_changed` (status, zoom, reload)
+    While following (autoscroll on), new rows appear at the selected end on every
+    :meth:`tick`; otherwise the view stays put and the banner at that end counts
+    what is newer. The owner reacts to :attr:`live_changed` (status, zoom, reload)
     and :attr:`reload_requested` (too far behind to catch up incrementally).
     """
 
@@ -97,7 +97,7 @@ class LogView(QObject):
             return
         if self.queries.is_pending(self._live_request):
             return
-        cursor = self.model.top_cursor
+        cursor = self.model.top_cursor if self.model.newest_first else self.model.bottom_cursor
         if cursor is None:
             self.reload_requested.emit()
             return
@@ -111,13 +111,24 @@ class LogView(QObject):
         if len(rows) >= LIVE_FETCH_LIMIT:
             self.reload_requested.emit()  # too far behind: start again from the newest rows
             return
-        self.model.prepend(rows)
+        self._adjusting_scroll = True
+        try:
+            self.model.insert_newer(rows)
+            self._scroll_to_latest()
+        finally:
+            self._adjusting_scroll = False
+        self.visible_range_changed.emit()
 
     def _request_newer_count(self) -> None:
         if self.live:
             return
-        top_row = self.model.row_at(self.table.rowAt(0))
-        top = top_row.cursor if top_row else self.model.top_cursor
+        if self.model.newest_first:
+            row = self.model.row_at(self.table.rowAt(0))
+            top = row.cursor if row else self.model.top_cursor
+        else:
+            last_index = self.table.rowAt(self.table.viewport().height() - 1)
+            row = self.model.row_at(last_index if last_index >= 0 else self.model.rowCount() - 1)
+            top = row.cursor if row else self.model.bottom_cursor
         since_pause: Cursor = (self._paused_at_ms, 0)
         new_cursor = since_pause if top is None else max(top, since_pause)
         f = self._list_filter()
@@ -136,8 +147,13 @@ class LogView(QObject):
         self.queries.submit(lambda r: r.fetch_older(f, None, PAGE_SIZE + 1), self._apply_head)
 
     def _apply_head(self, rows) -> None:
-        self.model.reset_rows(rows[:PAGE_SIZE], has_older=len(rows) > PAGE_SIZE, has_newer=False)
-        self._scroll_to(0)
+        self._adjusting_scroll = True
+        try:
+            self.model.reset_rows(rows[:PAGE_SIZE], has_older=len(rows) > PAGE_SIZE, has_newer=False)
+            self._scroll_to_latest()
+        finally:
+            self._adjusting_scroll = False
+        self.visible_range_changed.emit()
 
     def load_around(self, time_ms: int) -> None:
         f, before, after = self._list_filter(), PAGE_SIZE, PAGE_SIZE // 2
@@ -151,7 +167,7 @@ class LogView(QObject):
         self._adjusting_scroll = True
         try:
             self.model.reset_rows(rows, has_older=len(older) > before, has_newer=len(newer) > after)
-            anchor = min(len(newer[-after:]), max(len(rows) - 1, 0))
+            anchor = len(newer[-after:]) if self.model.newest_first else max(0, len(rows) - 1 - len(newer[-after:]))
             if rows:
                 self.table.selectRow(anchor)
                 self.table.scrollTo(self.model.index(anchor, 0), QAbstractItemView.PositionAtCenter)
@@ -165,31 +181,43 @@ class LogView(QObject):
         self.visible_range_changed.emit()
         if not self.live:
             self._count_timer.start()
-        if self.live and value > 0:
-            self.set_live(False)  # user scrolled away: pause the live view
         bar = self.table.verticalScrollBar()
-        if (value >= bar.maximum() - SCROLL_PREFETCH_ROWS and self.model.has_older
+        if self.live and (value > 0 if self.model.newest_first else value < bar.maximum()):
+            self.set_live(False)  # user scrolled away: pause the live view
+        near_older = (value >= bar.maximum() - SCROLL_PREFETCH_ROWS if self.model.newest_first
+                      else value <= SCROLL_PREFETCH_ROWS)
+        near_newer = (value <= SCROLL_PREFETCH_ROWS // 5 if self.model.newest_first
+                      else value >= bar.maximum() - SCROLL_PREFETCH_ROWS // 5)
+        if (near_older and self.model.has_older
                 and not self.queries.is_pending(self._older_request)):
             self._request_older()
-        if (value <= SCROLL_PREFETCH_ROWS // 5 and self.model.has_newer and not self.live
+        if (near_newer and self.model.has_newer and not self.live
                 and not self.queries.is_pending(self._newer_request)):
             self._request_newer()
 
     def _request_older(self) -> None:
-        cursor, f = self.model.bottom_cursor, self._list_filter()
+        cursor = self.model.bottom_cursor if self.model.newest_first else self.model.top_cursor
+        f = self._list_filter()
         if cursor is None:
             return
         self._older_request = self.queries.submit(
             lambda r: r.fetch_older(f, cursor, PAGE_SIZE + 1), self._apply_older)
 
     def _apply_older(self, rows) -> None:
-        removed = self.model.append(rows[:PAGE_SIZE])
-        self.model.has_older = len(rows) > PAGE_SIZE
-        if removed:
-            self._scroll_to(self.table.verticalScrollBar().value() - removed)
+        value = self.table.verticalScrollBar().value()
+        self._adjusting_scroll = True
+        try:
+            removed = self.model.insert_older(rows[:PAGE_SIZE])
+            self.model.has_older = len(rows) > PAGE_SIZE
+            target = value - removed if self.model.newest_first else value + min(len(rows), PAGE_SIZE)
+            self.table.verticalScrollBar().setValue(max(0, target))
+        finally:
+            self._adjusting_scroll = False
+        self.visible_range_changed.emit()
 
     def _request_newer(self) -> None:
-        cursor, f = self.model.top_cursor, self._list_filter()
+        cursor = self.model.top_cursor if self.model.newest_first else self.model.bottom_cursor
+        f = self._list_filter()
         if cursor is None:
             return
         self._newer_request = self.queries.submit(
@@ -197,9 +225,57 @@ class LogView(QObject):
 
     def _apply_newer(self, rows) -> None:
         has_more = len(rows) > PAGE_SIZE
-        inserted = self.model.prepend(rows[-PAGE_SIZE:])  # the rows closest to the cursor
-        self.model.has_newer = has_more
-        self._scroll_to(self.table.verticalScrollBar().value() + inserted)
+        value = self.table.verticalScrollBar().value()
+        before = self.model.rowCount()
+        self._adjusting_scroll = True
+        try:
+            inserted = self.model.insert_newer(rows[-PAGE_SIZE:])  # the rows closest to the cursor
+            self.model.has_newer = has_more
+            removed = max(0, before + inserted - self.model.max_rows)
+            target = value + inserted if self.model.newest_first else value - removed
+            self.table.verticalScrollBar().setValue(max(0, target))
+        finally:
+            self._adjusting_scroll = False
+        self.visible_range_changed.emit()
+
+    def _scroll_to_latest(self) -> None:
+        if self.model.newest_first:
+            self.table.scrollToTop()
+        else:
+            self.table.scrollToBottom()
+
+    def set_newest_first(self, value: bool) -> None:
+        if value == self.model.newest_first:
+            return
+        selection = self.table.selectionModel()
+        selected = {row.cursor for index in selection.selectedRows()
+                    if (row := self.model.row_at(index.row())) is not None}
+        current = self.model.row_at(selection.currentIndex().row())
+        visible = self.model.row_at(self.table.rowAt(0))
+        current_cursor = current.cursor if current else None
+        visible_cursor = visible.cursor if visible else None
+        self._adjusting_scroll = True
+        try:
+            self.model.set_newest_first(value)
+            self.table.set_newest_first(value)
+            for index in range(self.model.rowCount()):
+                row = self.model.row_at(index)
+                if row is None:
+                    continue
+                model_index = self.model.index(index, 0)
+                if row.cursor in selected:
+                    selection.select(model_index, QItemSelectionModel.Select | QItemSelectionModel.Rows)
+                if row.cursor == current_cursor:
+                    selection.setCurrentIndex(model_index, QItemSelectionModel.NoUpdate)
+                if not self.live and row.cursor == visible_cursor:
+                    self.table.scrollTo(model_index, QAbstractItemView.PositionAtTop)
+            if self.live:
+                self._scroll_to_latest()
+        finally:
+            self._adjusting_scroll = False
+        self.visible_range_changed.emit()
+        if not self.live:
+            self._count_timer.start()
 
     def _scroll_to(self, value: int) -> None:
         self._adjusting_scroll = True

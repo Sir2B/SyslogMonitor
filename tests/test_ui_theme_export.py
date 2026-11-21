@@ -143,11 +143,11 @@ def test_severity_badges_render_with_selection_highlights_and_unknown(qtbot, res
 
     apply_theme(theme)
     model = EventTableModel()
-    model.reset_rows([
+    model.reset_rows(list(reversed([
         EventRow(i, i, "192.0.2.1", 1, severity, "h", "app", None, message, "")
         for i, (severity, message) in enumerate(
             ((3, "selected"), (4, "highlight"), (5, "notice"), (7, "debug"), (None, "unknown"), (8, "invalid")))
-    ], has_older=False, has_newer=False)
+    ])), has_older=False, has_newer=False)
     model.set_highlight_rules((HighlightRule("highlight", "#ffff00"),))
     table = EventTable()
     qtbot.addWidget(table)

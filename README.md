@@ -84,7 +84,7 @@ Pages keep their state and running jobs while you switch. The app always starts 
 | Control | What it does |
 |---|---|
 | **Receive** | Start or stop reception. Saved messages stay available. |
-| **Autoscroll** | New messages appear at the top. Scrolling into history turns it off; reception continues. While it is off, a highlighted bar above the first row shows how many matching messages are above the visible rows and how many of them arrived since pausing, and offers **Show newest** (once, F5) and **Enable autoscroll**. |
+| **Autoscroll** | New messages appear at the top by default; the table header's settings icon lets you choose newest at the bottom instead. Scrolling into history turns autoscroll off; reception continues. A bar at the newest end of the table shows newer messages and offers **Show newest** (once, F5) and **Enable autoscroll**. |
 | **Time range** | Choose a recent period or set optional From/To boundaries. |
 | **Clear view** | Show messages received from now on. **Nothing is deleted.** |
 | **Table header** | Right-click to show or hide columns. |

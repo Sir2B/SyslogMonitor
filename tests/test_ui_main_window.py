@@ -43,6 +43,56 @@ def test_compact_panel_bar_opens_sections_and_preserves_filters(qtbot, window):
 
 
 @pytest.mark.parametrize("window", ["compact"], indirect=True)
+def test_collapsed_tools_show_only_active_elided_previews(qtbot, window):
+    text = "Disk failure while connecting to the storage controller"
+    row = window.filter_bar.add_rule(FilterRule(value=text))
+    window.filter_bar.add_rule(FilterRule(value="disabled filter", enabled=False))
+    window.filter_bar.add_rule(FilterRule(value="(?P<bad", regex=True))
+    window.highlights.rule_rows[0].value.setText("Initializing system and starting services")
+    window.highlights.add_rule(HighlightRule("disabled highlight", enabled=False))
+    window.highlights.add_rule(HighlightRule("(?P<bad", regex=True))
+    filter_card = window.filter_section
+    highlight_card = window.highlight_section
+    qtbot.waitUntil(lambda: window.panel_buttons["filter"].text() == "1")
+    assert filter_card.summary.isVisible() and highlight_card.summary.isVisible()
+    assert filter_card.summary.toolTip() == text
+    assert highlight_card.summary.toolTip() == "Initializing system and starting services"
+    assert filter_card.summary.text().endswith("…")
+    assert highlight_card.summary.text().endswith("…")
+    assert filter_card.summary.fontMetrics().horizontalAdvance(filter_card.summary.text()) <= 110
+    window.filter_bar.add_rule(FilterRule(value="network timeout"))
+    qtbot.waitUntil(lambda: window.panel_buttons["filter"].text() == "2")
+    assert "network timeout" in filter_card.summary.toolTip()
+    row.enabled.click()
+    qtbot.waitUntil(lambda: filter_card.summary.toolTip() == "network timeout")
+    filter_card.summary.click()
+    assert window.panel_buttons["filter"].isChecked() and filter_card.summary.isHidden()
+    window.panel_buttons["filter"].click()
+    qtbot.waitUntil(filter_card.panel.isHidden)
+    assert filter_card.summary.isVisible()
+
+
+@pytest.mark.parametrize("window", ["compact"], indirect=True)
+def test_search_is_wider_and_usable_without_expanding(qtbot, window):
+    qtbot.waitUntil(lambda: window.search_text.isVisible() and window.search_text.width() >= 200)
+    assert window.search_section.width() > window.highlight_section.width()
+    assert window.search_section.width() > window.filter_section.width()
+    assert window.search_section.rect().contains(
+        window.search_text.mapTo(window.search_section, window.search_text.rect().bottomRight()))
+    send(window, "<134>Nov 25 00:00:00 host app: needle",
+         "<134>Nov 25 00:00:01 host app: context")
+    qtbot.waitUntil(lambda: window.model.rowCount() == 2)
+    qtbot.mouseClick(window.search_text, Qt.LeftButton)
+    qtbot.keyClicks(window.search_text, "needle")
+    qtbot.keyClick(window.search_text, Qt.Key_Return)
+    qtbot.waitUntil(lambda: window._search_cursor is not None)
+    assert not window.panel_buttons["search"].isChecked()
+    assert window.search_section.panel.isHidden()
+    row = window.model.row_at(window.table.currentIndex().row())
+    assert row is not None and "needle" in row.message
+
+
+@pytest.mark.parametrize("window", ["compact"], indirect=True)
 def test_panel_animation_keeps_toggle_visible_and_handles_rapid_clicks(qtbot, window):
     from PySide6.QtCore import QAbstractAnimation
 
@@ -332,7 +382,7 @@ def test_time_controls_are_grouped_with_minimap(qtbot, window):
     assert window.highlights.rule_rows[0].summary_button.isVisible()
     assert window.filter_section.geometry().right() < window.highlight_section.geometry().left()
     assert window.filters_scroll.parent() is window.filter_section.panel
-    assert window.search_text.parent().parent() is window.search_section.panel
+    assert window.search_text.parent() is window.search_section
     assert window.rules_splitter.geometry().bottom() < section.geometry().top()
     assert window.splitter.width() >= window.rules_splitter.width()
     assert window.mode_label.parentWidget() is window.statusBar()

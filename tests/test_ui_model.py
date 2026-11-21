@@ -17,14 +17,14 @@ def test_severity_colors_and_highlight_without_filtering(qtbot):
     ], has_older=False, has_newer=False)
     color = lambda row: model.data(model.index(row, 0), Qt.BackgroundRole).color()
     foreground = lambda row: model.data(model.index(row, 0), Qt.ForegroundRole)
-    assert color(0) != color(1)
-    assert color(2) == HIGHLIGHT_COLOR
-    assert foreground(2).color() == HIGHLIGHT_TEXT_COLOR
-    assert foreground(0) is None
+    assert color(1) != color(2)
+    assert color(0) == HIGHLIGHT_COLOR
+    assert foreground(0).color() == HIGHLIGHT_TEXT_COLOR
+    assert foreground(2) is None
     with qtbot.waitSignal(model.dataChanged):
         model.set_highlight("debug")
     assert color(1) == HIGHLIGHT_COLOR
-    assert color(2) != HIGHLIGHT_COLOR
+    assert color(0) != HIGHLIGHT_COLOR
     model.set_highlight("info ; Initializing system")
     assert [color(i) == HIGHLIGHT_COLOR for i in range(3)] == [True, False, True]
     model.set_highlight(" ; ")
@@ -72,25 +72,25 @@ def test_reset_and_display(qtbot):
     assert model.rowCount() == 3 and model.columnCount() == 8
     assert model.data(model.index(0, 1)) == "Error"
     assert model.data(model.index(0, 5)) == "app[7]"
-    assert model.data(model.index(0, 6)) == "m5 ⏎ x"
+    assert model.data(model.index(0, 6)) == "m3 ⏎ x"
     assert model.data(model.index(1, 1)) == "Info"
-    assert model.top_cursor == (5, 5) and model.bottom_cursor == (3, 3)
+    assert model.top_cursor == (3, 3) and model.bottom_cursor == (5, 5)
     assert model.has_older and not model.has_newer
 
 
-def test_prepend_trims_bottom(qtbot):
+def test_insert_newer_trims_oldest(qtbot):
     model = EventTableModel(max_rows=5)
     model.reset_rows(rows([5, 4, 3, 2]), has_older=False, has_newer=False)
-    assert model.prepend(rows([8, 7, 6])) == 3
-    assert ids(model) == [8, 7, 6, 5, 4]
+    assert model.insert_newer(rows([8, 7, 6])) == 3
+    assert ids(model) == [4, 5, 6, 7, 8]
     assert model.has_older
 
 
-def test_append_trims_top(qtbot):
+def test_insert_older_trims_newest(qtbot):
     model = EventTableModel(max_rows=5)
     model.reset_rows(rows([9, 8, 7, 6]), has_older=True, has_newer=False)
-    assert model.append(rows([5, 4, 3])) == 2
-    assert ids(model) == [7, 6, 5, 4, 3]
+    assert model.insert_older(rows([5, 4, 3])) == 2
+    assert ids(model) == [3, 4, 5, 6, 7]
     assert model.has_newer
 
 
@@ -98,9 +98,9 @@ def test_bounded_memory_under_many_pages(qtbot):
     model = EventTableModel(max_rows=100)
     model.reset_rows([], has_older=False, has_newer=False)
     for start in range(0, 10_000, 50):
-        model.prepend(rows(range(start + 49, start - 1, -1)))
+        model.insert_newer(rows(range(start + 49, start - 1, -1)))
     assert model.rowCount() == 100
-    assert model.top_cursor == (9999, 9999)
+    assert model.bottom_cursor == (9999, 9999)
 
 
 def test_copy_thousands_of_rows_in_table_order(qtbot):
@@ -109,8 +109,8 @@ def test_copy_thousands_of_rows_in_table_order(qtbot):
     text = model.copy_text(list(reversed(range(5000))))
     copied = list(csv.reader(io.StringIO(text), delimiter="\t"))
     assert len(copied) == 5000
-    assert copied[0][-1] == "m5000\nx"
-    assert copied[-1][-1] == "m1\nx"
+    assert copied[0][-1] == "m1\nx"
+    assert copied[-1][-1] == "m5000\nx"
     assert model.copy_text([2, 0, 2]) == model.copy_text([0, 2])
     assert model.copy_text([]) == ""
 
@@ -122,12 +122,12 @@ def test_time_diff_uses_adjacent_loaded_times_and_optional_copy(qtbot):
         rows([2])[0]._replace(received_at=1250, source_ip="192.0.2.2"),
         rows([1])[0]._replace(received_at=1250),
     ], has_older=True, has_newer=False)
-    assert [model.index(i, TIME_DIFF_COLUMN).data() for i in range(3)] == ["750 ms", "0 ms", ""]
+    assert [model.index(i, TIME_DIFF_COLUMN).data() for i in range(3)] == ["", "0 ms", "750 ms"]
     original = list(csv.reader(io.StringIO(model.copy_text([0, 2])), delimiter="\t"))
     copied = list(csv.reader(io.StringIO(model.copy_text([0, 2], include_time_diff=True)), delimiter="\t"))
-    assert [row[1] for row in copied] == ["750 ms", ""]
+    assert [row[1] for row in copied] == ["", "750 ms"]
     assert [row[:1] + row[2:] for row in copied] == original
-    assert copied[0][-1] == "m3\nx"
+    assert copied[1][-1] == "m3\nx"
 
 
 def test_time_diff_formats_durations_and_switches_existing_rows(qtbot):
@@ -135,15 +135,15 @@ def test_time_diff_formats_durations_and_switches_existing_rows(qtbot):
     model.reset_rows([rows([2])[0]._replace(received_at=93_784_005),
                       rows([1])[0]._replace(received_at=0)],
                      has_older=False, has_newer=False)
-    index = model.index(0, TIME_DIFF_COLUMN)
+    index = model.index(1, TIME_DIFF_COLUMN)
     assert index.data() == "1 d 2 h 3 min 4 s 5 ms"
     assert index.data(Qt.ToolTipRole).startswith(index.data())
     with qtbot.waitSignal(model.dataChanged) as signal:
         model.set_time_diff_format("milliseconds")
-    assert signal.args[0] == index and Qt.DisplayRole in signal.args[2]
+    assert signal.args[0].row() == 0 and signal.args[1] == index and Qt.DisplayRole in signal.args[2]
     assert index.data() == "93784005 ms"
-    assert model.index(1, TIME_DIFF_COLUMN).data() == ""
-    copied = next(csv.reader(io.StringIO(model.copy_text([0], include_time_diff=True)), delimiter="\t"))
+    assert model.index(0, TIME_DIFF_COLUMN).data() == ""
+    copied = next(csv.reader(io.StringIO(model.copy_text([1], include_time_diff=True)), delimiter="\t"))
     assert copied[1] == "93784005 ms"
     model.set_time_diff_format("duration")
     for value, expected in ((0, "0 ms"), (999, "999 ms"), (1000, "1 s"),
@@ -151,27 +151,27 @@ def test_time_diff_formats_durations_and_switches_existing_rows(qtbot):
                             (86_400_000, "1 d"), (-1001, "-1 s 1 ms")):
         model.reset_rows([rows([2])[0]._replace(received_at=value),
                           rows([1])[0]._replace(received_at=0)], has_older=False, has_newer=False)
-        assert model.index(0, TIME_DIFF_COLUMN).data() == expected
+        assert model.index(1, TIME_DIFF_COLUMN).data() == expected
 
 
 def test_time_diff_updates_page_boundaries_on_load_and_trim(qtbot):
     model = EventTableModel(max_rows=3)
     model.reset_rows(rows([50, 30]), has_older=True, has_newer=False)
-    assert model.index(1, TIME_DIFF_COLUMN).data() == ""
+    assert model.index(0, TIME_DIFF_COLUMN).data() == ""
     with qtbot.waitSignal(model.dataChanged) as signal:
-        model.append(rows([20]))
+        model.insert_older(rows([20]))
     assert signal.args[0].row() == 1 and signal.args[0].column() == TIME_DIFF_COLUMN
-    assert [model.index(i, TIME_DIFF_COLUMN).data() for i in range(3)] == ["20 ms", "10 ms", ""]
+    assert [model.index(i, TIME_DIFF_COLUMN).data() for i in range(3)] == ["", "10 ms", "20 ms"]
     with qtbot.waitSignal(model.dataChanged) as signal:
-        model.prepend(rows([80]))
-    assert signal.args[0].row() == 2
-    assert ids(model) == [80, 50, 30]
-    assert [model.index(i, TIME_DIFF_COLUMN).data() for i in range(3)] == ["30 ms", "20 ms", ""]
-    with qtbot.waitSignal(model.dataChanged) as signal:
-        assert model.append(rows([20, 10])) == 2
+        model.insert_newer(rows([80]))
     assert signal.args[0].row() == 0
-    assert ids(model) == [30, 20, 10]
-    assert [model.index(i, TIME_DIFF_COLUMN).data() for i in range(3)] == ["10 ms", "10 ms", ""]
+    assert ids(model) == [30, 50, 80]
+    assert [model.index(i, TIME_DIFF_COLUMN).data() for i in range(3)] == ["", "20 ms", "30 ms"]
+    with qtbot.waitSignal(model.dataChanged) as signal:
+        assert model.insert_older(rows([20, 10])) == 2
+    assert signal.args[0].row() == 2
+    assert ids(model) == [10, 20, 30]
+    assert [model.index(i, TIME_DIFF_COLUMN).data() for i in range(3)] == ["", "10 ms", "10 ms"]
     model.reset_rows(rows([100]), has_older=False, has_newer=False)
     assert model.index(0, TIME_DIFF_COLUMN).data() == ""
 
@@ -188,10 +188,35 @@ def test_compact_time_diff_keeps_days_sign_and_milliseconds(qtbot, milliseconds,
     model.reset_rows([rows([2])[0]._replace(received_at=BASE_MS + milliseconds),
                       rows([1])[0]._replace(received_at=BASE_MS)], has_older=False, has_newer=False)
     model.set_time_diff_format("compact")
-    assert model.index(0, TIME_DIFF_COLUMN).data() == expected
-    assert model.index(1, TIME_DIFF_COLUMN).data() == ""
-    assert model.index(0, TIME_DIFF_COLUMN).data(Qt.ToolTipRole).startswith(expected)
-    copied = next(csv.reader(io.StringIO(model.copy_text([0], include_time_diff=True)), delimiter="\t"))
+    assert model.index(1, TIME_DIFF_COLUMN).data() == expected
+    assert model.index(0, TIME_DIFF_COLUMN).data() == ""
+    assert model.index(1, TIME_DIFF_COLUMN).data(Qt.ToolTipRole).startswith(expected)
+    copied = next(csv.reader(io.StringIO(model.copy_text([1], include_time_diff=True)), delimiter="\t"))
     assert copied[1] == expected
+    model.set_newest_first(True)
+    assert model.index(0, TIME_DIFF_COLUMN).data() == expected
+
+
+def test_reverse_order_preserves_time_diff_and_handles_page_boundaries(qtbot):
+    model = EventTableModel(max_rows=3)
+    model.reset_rows(rows([50, 30]), has_older=True, has_newer=False)
+    model.set_newest_first(True)
+    assert ids(model) == [50, 30]
+    assert [model.index(i, TIME_DIFF_COLUMN).data() for i in range(2)] == ["20 ms", ""]
+    with qtbot.waitSignal(model.dataChanged) as signal:
+        model.insert_older(rows([20]))
+    assert signal.args[0].row() == 1
+    assert ids(model) == [50, 30, 20]
+    assert [model.index(i, TIME_DIFF_COLUMN).data() for i in range(3)] == ["20 ms", "10 ms", ""]
+    with qtbot.waitSignal(model.dataChanged) as signal:
+        model.insert_newer(rows([80]))
+    assert signal.args[0].row() == 2
+    assert ids(model) == [80, 50, 30]
+    assert [model.index(i, TIME_DIFF_COLUMN).data() for i in range(3)] == ["30 ms", "20 ms", ""]
+    assert model.insert_older(rows([20, 10])) == 2
+    assert ids(model) == [30, 20, 10]
+    model.set_newest_first(False)
+    assert ids(model) == [10, 20, 30]
+    assert [model.index(i, TIME_DIFF_COLUMN).data() for i in range(3)] == ["", "10 ms", "10 ms"]
 import csv
 import io

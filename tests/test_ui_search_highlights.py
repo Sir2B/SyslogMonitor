@@ -1,6 +1,7 @@
 """GUI integration tests: search highlights."""
 
 import time
+import pytest
 from conftest import send_udp
 from PySide6.QtCore import QSettings, Qt
 from syslog_monitor.config import Settings
@@ -215,14 +216,16 @@ def test_search_and_text_filter_can_be_combined(qtbot, window):
     assert window.model.row_at(0).message == "keep context"
 
 
-def test_search_loads_context_beyond_current_page(qtbot, window):
+@pytest.mark.parametrize("newest_first", [False, True])
+def test_search_loads_context_beyond_current_page(qtbot, window, newest_first):
     total = PAGE_SIZE + 100
     window.set_live(False)
+    window._set_message_order(newest_first)
     send(window, *[f"<14>{'needle' if i == 10 else 'line'} {i}" for i in range(total)])
     qtbot.waitUntil(lambda: window.service.snapshot().persisted == total, timeout=10000)
     window.refresh_all()
     qtbot.waitUntil(lambda: window.model.rowCount() == PAGE_SIZE
-                   and window.model.row_at(0).message == f"line {total - 1}")
+                   and window.model.row_at(0 if newest_first else PAGE_SIZE - 1).message == f"line {total - 1}")
     assert not any("needle" in window.model.row_at(i).message for i in range(PAGE_SIZE))
     window.search_text.setText("needle")
     window.find_text()

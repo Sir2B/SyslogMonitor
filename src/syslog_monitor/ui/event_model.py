@@ -1,7 +1,7 @@
-"""Bounded sliding-window table model over the event list (newest first).
+"""Bounded sliding-window table model over the event list (oldest first).
 
-The model never holds more than ``max_rows`` rows. Loading newer rows trims the
-oldest end and vice versa, so memory does not grow with the database size.
+The model never holds more than ``max_rows`` rows. Query batches arrive newest
+first and are reversed for display; loading newer rows trims the oldest end.
 """
 
 from __future__ import annotations
@@ -57,6 +57,7 @@ class EventTableModel(QAbstractTableModel):
         self.has_older = False
         self.has_newer = False
         self.time_diff_format: TimeDiffFormat = "duration"
+        self.newest_first = False
 
     # --- Qt model interface -------------------------------------------------
     def rowCount(self, parent: _Index = QModelIndex()) -> int:
@@ -152,9 +153,10 @@ class EventTableModel(QAbstractTableModel):
         return output.getvalue()
 
     def _time_diff(self, row_number: int) -> str:
-        if row_number + 1 >= len(self._rows):
+        older_index = row_number + 1 if self.newest_first else row_number - 1
+        if not 0 <= older_index < len(self._rows):
             return ""
-        milliseconds = self._rows[row_number].received_at - self._rows[row_number + 1].received_at
+        milliseconds = self._rows[row_number].received_at - self._rows[older_index].received_at
         if self.time_diff_format == "milliseconds":
             return f"{milliseconds} ms"
         sign = "-" if milliseconds < 0 else ""
@@ -195,6 +197,14 @@ class EventTableModel(QAbstractTableModel):
     def row_at(self, i: int) -> EventRow | None:
         return self._rows[i] if 0 <= i < len(self._rows) else None
 
+    def set_newest_first(self, newest_first: bool) -> None:
+        if self.newest_first == newest_first:
+            return
+        self.beginResetModel()
+        self.newest_first = newest_first
+        self._rows.reverse()
+        self.endResetModel()
+
     @property
     def top_cursor(self) -> Cursor | None:
         return self._rows[0].cursor if self._rows else None
@@ -205,46 +215,75 @@ class EventTableModel(QAbstractTableModel):
 
     def reset_rows(self, rows: list[EventRow], *, has_older: bool, has_newer: bool) -> None:
         self.beginResetModel()
-        self._rows = list(rows[: self.max_rows])
+        self._rows = list(rows[:self.max_rows] if self.newest_first else reversed(rows[:self.max_rows]))
         self.has_older = has_older or len(rows) > self.max_rows
         self.has_newer = has_newer
         self.endResetModel()
 
-    def prepend(self, rows: list[EventRow]) -> int:
-        """Insert newer rows at the top; returns how many were inserted."""
+    def insert_newer(self, rows: list[EventRow]) -> int:
+        """Insert a newest-first batch of newer rows at the bottom."""
         if not rows:
             return 0
         rows = rows[: self.max_rows]
-        self.beginInsertRows(QModelIndex(), 0, len(rows) - 1)
-        self._rows[:0] = rows
-        self.endInsertRows()
-        excess = len(self._rows) - self.max_rows
-        if excess > 0:
-            self.beginRemoveRows(QModelIndex(), self.max_rows, len(self._rows) - 1)
-            del self._rows[self.max_rows:]
-            self.endRemoveRows()
-            self.has_older = True
-            last = self.index(len(self._rows) - 1, TIME_DIFF_COLUMN)
-            self.dataChanged.emit(last, last, [Qt.DisplayRole])
-        return len(rows)
-
-    def append(self, rows: list[EventRow]) -> int:
-        """Append older rows at the bottom; returns how many rows were trimmed at the top."""
-        if not rows:
-            return 0
-        rows = rows[: self.max_rows]
+        if self.newest_first:
+            self.beginInsertRows(QModelIndex(), 0, len(rows) - 1)
+            self._rows[:0] = rows
+            self.endInsertRows()
+            excess = len(self._rows) - self.max_rows
+            if excess > 0:
+                self.beginRemoveRows(QModelIndex(), self.max_rows, len(self._rows) - 1)
+                del self._rows[self.max_rows:]
+                self.endRemoveRows()
+                self.has_older = True
+                index = self.index(len(self._rows) - 1, TIME_DIFF_COLUMN)
+                self.dataChanged.emit(index, index, [Qt.DisplayRole, Qt.ToolTipRole])
+            return len(rows)
         start = len(self._rows)
         self.beginInsertRows(QModelIndex(), start, start + len(rows) - 1)
-        self._rows.extend(rows)
+        self._rows.extend(reversed(rows))
         self.endInsertRows()
-        excess = max(0, len(self._rows) - self.max_rows)
+        excess = len(self._rows) - self.max_rows
         if excess > 0:
             self.beginRemoveRows(QModelIndex(), 0, excess - 1)
             del self._rows[:excess]
             self.endRemoveRows()
+            self.has_older = True
+            first = self.index(0, TIME_DIFF_COLUMN)
+            self.dataChanged.emit(first, first, [Qt.DisplayRole, Qt.ToolTipRole])
+        return len(rows)
+
+    def insert_older(self, rows: list[EventRow]) -> int:
+        """Insert a newest-first batch of older rows at the top; return newer rows trimmed."""
+        if not rows:
+            return 0
+        rows = rows[: self.max_rows]
+        if self.newest_first:
+            start = len(self._rows)
+            self.beginInsertRows(QModelIndex(), start, start + len(rows) - 1)
+            self._rows.extend(rows)
+            self.endInsertRows()
+            excess = max(0, len(self._rows) - self.max_rows)
+            if excess:
+                self.beginRemoveRows(QModelIndex(), 0, excess - 1)
+                del self._rows[:excess]
+                self.endRemoveRows()
+                self.has_newer = True
+            previous = start - 1 - excess
+            if previous >= 0:
+                index = self.index(previous, TIME_DIFF_COLUMN)
+                self.dataChanged.emit(index, index, [Qt.DisplayRole, Qt.ToolTipRole])
+            return excess
+        had_rows = bool(self._rows)
+        self.beginInsertRows(QModelIndex(), 0, len(rows) - 1)
+        self._rows[:0] = reversed(rows)
+        self.endInsertRows()
+        excess = max(0, len(self._rows) - self.max_rows)
+        if excess > 0:
+            self.beginRemoveRows(QModelIndex(), self.max_rows, len(self._rows) - 1)
+            del self._rows[self.max_rows:]
+            self.endRemoveRows()
             self.has_newer = True
-        previous_bottom = start - 1 - excess
-        if previous_bottom >= 0:
-            index = self.index(previous_bottom, TIME_DIFF_COLUMN)
-            self.dataChanged.emit(index, index, [Qt.DisplayRole])
+        if had_rows and len(rows) < len(self._rows):
+            index = self.index(len(rows), TIME_DIFF_COLUMN)
+            self.dataChanged.emit(index, index, [Qt.DisplayRole, Qt.ToolTipRole])
         return excess

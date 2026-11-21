@@ -1,6 +1,13 @@
 """German UI translations."""
 
 GERMAN_TRANSLATIONS = {
+    "Table settings and columns": "Tabelleneinstellungen und Spalten",
+    "Message order": "Nachrichtenreihenfolge",
+    "Newest at bottom": "Neueste unten",
+    "Newest at top": "Neueste oben",
+    "Invalid message order — using newest at top": "Ungültige Nachrichtenreihenfolge – Neueste oben wird verwendet",
+    "1 message below": "1 Nachricht darunter",
+    "{count} messages below": "{count} Nachrichten darunter",
     "Time since the immediately older loaded message in the filtered list, "
     "using the same timestamps as Time. Blank when no older comparison message is loaded.":
         "Zeit seit der unmittelbar älteren geladenen Nachricht in der gefilterten Liste, "
@@ -114,10 +121,11 @@ GERMAN_TRANSLATIONS = {
     "Start receiving": "Empfang starten",
     "Stop receiving": "Empfang stoppen",
     "Autoscroll is off; receiving and storage continue.\n"
-    "Use the bar above the table to show the newest messages or enable autoscroll.":
+    "Use the bar at the newest end of the table to show the newest messages or enable autoscroll.":
         "Autoscroll ist aus; Empfang und Speicherung laufen weiter.\n"
-        "Über die Leiste oberhalb der Tabelle die neuesten Einträge anzeigen oder Autoscroll aktivieren.",
+        "Über die Leiste am neuesten Ende der Tabelle die neuesten Einträge anzeigen oder Autoscroll aktivieren.",
     "▲ Show newest": "▲ Neueste anzeigen",
+    "▼ Show newest": "▼ Neueste anzeigen",
     "Jump to the newest matching messages once (F5). Autoscroll stays off.":
         "Einmal zu den neuesten passenden Einträgen springen (F5). Autoscroll bleibt aus.",
     "Enable autoscroll": "Autoscroll aktivieren",
@@ -735,7 +743,7 @@ GERMAN_TRANSLATIONS = {
         "Die Sprache wird nach einem Neustart der Anwendung geändert.",
     "The new data directory will be used after restarting the application.":
         "Das neue Datenverzeichnis wird nach einem Neustart der Anwendung verwendet.",
-    "The newest messages appear at the top.": "Die neuesten Nachrichten erscheinen oben.",
+    "Autoscroll follows the newest messages.": "Autoscroll folgt den neuesten Nachrichten.",
     "Total": "Gesamt",
     "Updating…": "Wird aktualisiert…",
     "View paused; receiving and storage continue.\nSelect “Live” to show the newest messages again.":

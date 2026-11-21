@@ -319,7 +319,7 @@ or the CI runner's temporary directory.
 |---|---|
 | **Receive** | Toggle all enabled UDP, TCP, and TLS listeners. Previously stored data is retained. |
 | **Navigation** | Expand/collapse the left sidebar for icons with titles or compact icons with tooltips. **Logs** is the startup page, followed by **Export** and **Client validation**. Reception, **Settings**, **About**, and **Quit** are at the bottom. The sidebar width choice is saved. Switching pages keeps form state and running export/validation jobs. |
-| **Autoscroll** | New messages appear at the top. Turning autoscroll off freezes only the view; receiving and storage continue. Scrolling into history or selecting multiple rows automatically disables autoscroll. While it is off, a highlighted bar spanning all columns sits above the first row. It shows how many messages matching the active filters and time range are above the topmost visible row and how many of them arrived since autoscroll was turned off or **Show newest** was last used (each counted up to 10,000). It offers **Show newest** (jump once, autoscroll stays off; also **F5**) and **Enable autoscroll**. |
+| **Autoscroll** | New messages appear at the top by default; **Message order** in the table settings switches between newest at the bottom and at the top. Turning autoscroll off freezes only the view; receiving and storage continue. Scrolling into history or selecting multiple rows automatically disables autoscroll. While it is off, a highlighted bar at the newest end of the table shows how many matching messages are beyond the newest visible row and how many arrived since autoscroll was turned off or **Show newest** was last used (each counted up to 10,000). It offers **Show newest** (jump once, autoscroll stays off; also **F5**) and **Enable autoscroll**. |
 | **Clear view** | Button beside the time range or **Ctrl+L**. Opens Logs, sets the custom range start to the current time and enables autoscroll. The table, minimap, counters, and search then show only new messages, and the status bar displays the start time. **No data is deleted.** Choose another range or uncheck “From” to show older messages again. |
 | **Time range** | Above the minimap, beside “Reset zoom.” Choose 15 minutes through 30 days, “All,” or **“From / To…”**. Either date/time boundary is optional: From only shows messages from that time through now (including live updates); To only shows messages up to the selected time. To includes the displayed second. If From is later than To, the values are corrected automatically. Switching to a custom range uses the current range as its initial value. The range applies to the table, search, and minimap. The minimap fits the actual data range within the selected bounds. |
 | **Search** | Field below the filters. **Enter/F3** or “▼ Older” moves to the next older match; **Shift+F3** or “▲ Newer” moves to the next newer match. **Ctrl+F** focuses the field. Search starts at the newest match, selects the matching row, and shows surrounding messages even if they do not match the query. The **Aa**, **ab**, and **.\*** toggles next to the field set match case, whole word, and regular expression ([Match options](#match-options)). It searches beyond the currently loaded table page. Active filters and time range still apply; search does not affect the minimap. Searching pauses the view, but receiving and storage continue. At the end, “No more matches” is shown; results do not wrap around. |
@@ -472,7 +472,10 @@ the selected icon remains visible and can collapse its field again.
 Opening a rule editor or using Ctrl+F gives that field the available space by
 collapsing the other fields. Field widths adapt to the available space rather
 than restoring the old filter/highlight divider position. Filter and highlight icons show active
-counts. Collapsing a panel does not disable its rules. Ctrl+F opens search.
+counts and short, elided previews of the active rules while collapsed. Hover over
+a preview for the full texts; clicking it expands the field. Collapsing a panel
+does not disable its rules. The wider search input is always visible, even when
+its match options and navigation buttons are collapsed. Ctrl+F opens search.
 The left sidebar also animates when expanded or collapsed. A second click can
 reverse an ongoing transition.
 The filter and highlight panels scroll independently and have
@@ -487,14 +490,16 @@ The status bar shows listener state, cumulative received/stored counts, queue si
 storage usage, and a per-second live rate for received, stored, and dropped messages.
 Window size, columns, filters, and time range (including From/To) are saved.
 
-Right-click a table header to enable the optional **TimeDiff** column (hidden
+Click the settings icon at the right of the table header, or right-click a
+header, to choose the message order and enable the optional **TimeDiff** column (hidden
 by default). It shows the difference between a message's **Time**
 and the immediately older loaded message in the filtered list, across all senders.
 By default, the duration uses days (`d`), hours (`h`), minutes (`min`), seconds
 (`s`) and milliseconds (`ms`), omitting zero components (for example
 `1 d 2 h 3 min 4 s 5 ms`). The header menu's **TimeDiff format** switches
 between this display and the total in milliseconds; the selection is saved.
-The oldest loaded row is blank until an older comparison message is loaded.
+The oldest loaded row is blank until an older comparison message is loaded,
+regardless of the message order.
 Values update as messages are loaded or trimmed from the bounded table window.
 When visible, TimeDiff is included in copied rows; file export remains unchanged.
 
@@ -779,7 +784,8 @@ There are no periodic checks or retries during the session.
 - Only IPv4 bind addresses are supported.
 - The parser tolerates RFC 5424/3164. Non-conforming messages are still stored and
   marked with a parser note.
-- Messages are sorted by reception time (newest first), not by the sender's timestamp.
+- Messages are sorted by reception time, not by the sender's timestamp; the
+  table settings choose whether the newest messages are at the bottom or top.
 - Plain search, filters, and highlights without “Match Case” are case-insensitive only
   for ASCII characters (`café` and `CAFÉ` differ). Word search and regular expressions
   do not have this limitation.

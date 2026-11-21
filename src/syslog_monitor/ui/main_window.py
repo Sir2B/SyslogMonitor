@@ -263,10 +263,8 @@ class MainWindow(QMainWindow):
         search_fields = QWidget()
         search_fields_layout = QHBoxLayout(search_fields)
         search_fields_layout.setContentsMargins(0, 0, 0, 0)
-        for widget in (self.search_text, self.search_options,
-                       self.search_previous, self.search_next, self.search_result):
+        for widget in (self.search_options, self.search_previous, self.search_next, self.search_result):
             search_fields_layout.addWidget(widget)
-        search_fields_layout.setStretch(0, 3)
         focus_search = QAction(self, shortcut=QKeySequence.Find)
         focus_search.triggered.connect(self.focus_search)
         self.addAction(focus_search)
@@ -366,6 +364,7 @@ class MainWindow(QMainWindow):
         header.setSectionResizeMode(QHeaderView.Interactive)
         header.setContextMenuPolicy(Qt.CustomContextMenu)
         self.column_menu = QMenu(self.table)
+        self.table.header_settings.setMenu(self.column_menu)
         self.column_menu.aboutToShow.connect(self._populate_column_menu)
         header.customContextMenuRequested.connect(self._show_column_menu)
         for column, width in enumerate((170, 105, 70, 110, 120, 130)):
@@ -429,7 +428,8 @@ class MainWindow(QMainWindow):
             self._color_panel_icon(button, name)
             content = {"filter": self.filters_scroll, "highlight": self.highlights_scroll,
                        "search": search_fields}[name]
-            card = ExpandableTool(button, content, SECTION_COLORS[name])
+            card = ExpandableTool(button, content, SECTION_COLORS[name],
+                                  header_widget=self.search_text if name == "search" else None)
             self.tool_cards[name] = card
             self.rules_splitter.addWidget(card)
             self.rules_splitter.setCollapsible(self.rules_splitter.count() - 1, False)
@@ -615,16 +615,27 @@ class MainWindow(QMainWindow):
 
     def _update_panel_counts(self) -> None:
         f = self.filter_bar.current_filter()
-        count = sum(
-            rule.enabled and bool(rule.value.strip()) and
+        active_filters = [
+            rule for rule in f.rules if rule.enabled and bool(rule.value.strip()) and
             (match_error(rule.value, rule.options) is None if rule.uses_options
              else fts_query(rule.value) is not None)
-            for rule in f.rules)
+        ]
+        count = len(active_filters)
         count += len(f.quick) + (f.facility is not None) + (f.severities is not None)
-        for name, total in (("filter", count), ("highlight", len(self.highlights.active_rules()))):
+        filter_summaries = [rule.value.strip() for rule in active_filters]
+        filter_summaries.extend(self.filter_bar.quick_buttons[column].text() for column, _ in f.quick)
+        if f.facility is not None:
+            filter_summaries.append(self.filter_bar.facility.currentText())
+        if f.severities is not None:
+            filter_summaries.append(self.filter_bar.severity_button.text())
+        active_highlights = self.highlights.active_rules()
+        for name, total, summaries in (
+            ("filter", count, filter_summaries),
+            ("highlight", len(active_highlights), [rule.text.strip() for rule in active_highlights]),
+        ):
             self.panel_buttons[name].setText(str(total) if total else "")
-            if not self.tool_cards[name].panel.expanded:
-                self.tool_cards[name].finish_transition()
+            self.tool_cards[name].set_summary("; ".join(summaries))
+        self._update_panel_visibility()
 
     def _inspector_button(self) -> QToolButton:
         button = QToolButton()
@@ -647,6 +658,15 @@ class MainWindow(QMainWindow):
                 lambda visible, index=column, item=action:
                     self._set_column_visible(index, visible, item))
         self.column_menu.addSeparator()
+        order_menu = self.column_menu.addMenu(tr("Message order"))
+        order_group = QActionGroup(order_menu)
+        order_group.setExclusive(True)
+        for value, label in ((False, tr("Newest at bottom")), (True, tr("Newest at top"))):
+            item = order_menu.addAction(label)
+            item.setCheckable(True)
+            item.setChecked(self.model.newest_first == value)
+            order_group.addAction(item)
+            item.triggered.connect(lambda checked=False, choice=value: self._set_message_order(choice))
         format_menu = self.column_menu.addMenu(tr("TimeDiff format"))
         group = QActionGroup(format_menu)
         group.setExclusive(True)
@@ -661,6 +681,11 @@ class MainWindow(QMainWindow):
             item.setChecked(self.model.time_diff_format == value)
             group.addAction(item)
             item.triggered.connect(lambda checked=False, choice=value: self._set_time_diff_format(choice))
+
+    def _set_message_order(self, newest_first: bool) -> None:
+        self.log_view.set_newest_first(newest_first)
+        self._ui_state.setValue("newest_first", newest_first)
+        self._ui_state.sync()
 
     def _set_time_diff_format(self, value: TimeDiffFormat) -> None:
         self.model.set_time_diff_format(value)
@@ -917,8 +942,8 @@ class MainWindow(QMainWindow):
         top = self.model.row_at(self.table.rowAt(0))
         bottom_index = self.table.rowAt(self.table.viewport().height() - 1)
         bottom = self.model.row_at(bottom_index if bottom_index >= 0 else self.model.rowCount() - 1)
-        self.minimap.set_visible_range(bottom.received_at if top and bottom else None,
-                                      top.received_at if top else None)
+        self.minimap.set_visible_range(min(top.received_at, bottom.received_at) if top and bottom else None,
+                                      max(top.received_at, bottom.received_at) if top and bottom else None)
         self._update_selection_marker()
 
     # ------------------------------------------------------------ navigation
@@ -1528,6 +1553,12 @@ class MainWindow(QMainWindow):
 
     def _restore_ui_state(self) -> None:
         s = self._ui_state
+        newest_first = str(s.value("newest_first", True)).lower()
+        if newest_first not in ("true", "false", "1", "0"):
+            log.warning("Invalid stored message order: %r; using newest at top", newest_first)
+            self.statusBar().showMessage(tr("Invalid message order — using newest at top"), 10000)
+            newest_first = "true"
+        self.log_view.set_newest_first(newest_first in ("true", "1"))
         time_diff_format = s.value("time_diff_format", "duration")
         if time_diff_format not in ("duration", "milliseconds", "compact"):
             log.warning("Invalid stored TimeDiff format: %r; using duration", time_diff_format)
