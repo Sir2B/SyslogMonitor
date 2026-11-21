@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import csv
 import io
+from typing import Literal
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPersistentModelIndex, Qt
 from PySide6.QtGui import QBrush, QColor
@@ -18,7 +19,13 @@ from syslog_monitor.query import DEFAULT_HIGHLIGHT, Cursor, EventRow, HighlightR
 from syslog_monitor.ui.formatting import format_ts
 from syslog_monitor.ui.palette import highlight_text_color, is_dark
 
-COLUMNS = ("Time", "Severity", "Facility", "Sender", "Host", "Application", "Message")
+COLUMNS = ("Time", "Severity", "Facility", "Sender", "Host", "Application", "Message", "TimeDiff")
+TIME_DIFF_COLUMN = 7
+TIME_DIFF_TOOLTIP = (
+    "Time since the immediately older loaded message in the filtered list, "
+    "using the same timestamps as Time. Blank when no older comparison message is loaded."
+)
+TimeDiffFormat = Literal["duration", "milliseconds", "compact"]
 MAX_MESSAGE_DISPLAY = 500
 SEVERITY_CLASS_ROLE = Qt.UserRole + 1
 
@@ -49,6 +56,7 @@ class EventTableModel(QAbstractTableModel):
         self.highlight_rules = (HighlightRule(DEFAULT_HIGHLIGHT),)
         self.has_older = False
         self.has_newer = False
+        self.time_diff_format: TimeDiffFormat = "duration"
 
     # --- Qt model interface -------------------------------------------------
     def rowCount(self, parent: _Index = QModelIndex()) -> int:
@@ -60,6 +68,8 @@ class EventTableModel(QAbstractTableModel):
     def headerData(self, section: int, orientation: Qt.Orientation, role: int = Qt.DisplayRole):
         if orientation == Qt.Horizontal and role == Qt.DisplayRole:
             return tr(COLUMNS[section])
+        if orientation == Qt.Horizontal and role == Qt.ToolTipRole and section == TIME_DIFF_COLUMN:
+            return tr(TIME_DIFF_TOOLTIP)
         return None
 
     def data(self, index: _Index, role: int = Qt.DisplayRole):
@@ -67,7 +77,11 @@ class EventTableModel(QAbstractTableModel):
             return None
         row = self._rows[index.row()]
         if role == Qt.DisplayRole:
+            if index.column() == TIME_DIFF_COLUMN:
+                return self._time_diff(index.row())
             return self._display(row, index.column())
+        if role == Qt.TextAlignmentRole and index.column() == TIME_DIFF_COLUMN:
+            return Qt.AlignRight | Qt.AlignVCenter
         if role == SEVERITY_CLASS_ROLE and index.column() == 1:
             severity = row.severity
             return int(severity_class(severity) if severity is not None and 0 <= severity < len(SEVERITY_NAMES)
@@ -85,6 +99,9 @@ class EventTableModel(QAbstractTableModel):
             color = colors[severity_class(row.severity)]
             return QBrush(color if role == Qt.BackgroundRole else highlight_text_color(color))
         if role == Qt.ToolTipRole:
+            if index.column() == TIME_DIFF_COLUMN:
+                value = self._time_diff(index.row())
+                return f"{value}\n{tr(TIME_DIFF_TOOLTIP)}" if value else tr(TIME_DIFF_TOOLTIP)
             if index.column() == 1:
                 return self._display(row, 1)
             if index.column() == 6:
@@ -121,15 +138,59 @@ class EventTableModel(QAbstractTableModel):
                                   [Qt.BackgroundRole, Qt.ForegroundRole])
 
     # --- window management --------------------------------------------------
-    def copy_text(self, row_numbers: list[int]) -> str:
+    def copy_text(self, row_numbers: list[int], *, include_time_diff: bool = False) -> str:
         """TSV in table order, with full messages and quoted multiline fields."""
         output = io.StringIO(newline="")
         writer = csv.writer(output, delimiter="\t", lineterminator="\r\n")
         for i in sorted(set(row_numbers)):
             row = self.row_at(i)
             if row is not None:
-                writer.writerow([self._display(row, col) for col in range(6)] + [row.message])
+                fields = [self._display(row, col) for col in range(6)] + [row.message]
+                if include_time_diff:
+                    fields.insert(1, self._time_diff(i))
+                writer.writerow(fields)
         return output.getvalue()
+
+    def _time_diff(self, row_number: int) -> str:
+        if row_number + 1 >= len(self._rows):
+            return ""
+        milliseconds = self._rows[row_number].received_at - self._rows[row_number + 1].received_at
+        if self.time_diff_format == "milliseconds":
+            return f"{milliseconds} ms"
+        sign = "-" if milliseconds < 0 else ""
+        remaining = abs(milliseconds)
+        if self.time_diff_format == "compact":
+            days, remaining = divmod(remaining, 86_400_000)
+            hours, remaining = divmod(remaining, 3_600_000)
+            minutes, remaining = divmod(remaining, 60_000)
+            seconds, remaining = divmod(remaining, 1_000)
+            clock = f"{minutes:02d}:{seconds:02d}.{remaining:03d}"
+            if days:
+                return f"{sign}{days} {hours:02d}:{clock}"
+            if hours:
+                return f"{sign}{hours}:{clock}"
+            if minutes:
+                return f"{sign}{minutes}:{seconds:02d}.{remaining:03d}"
+            return f"{sign}{seconds}.{remaining:03d}"
+        parts = []
+        for unit, size in (("d", 86_400_000), ("h", 3_600_000), ("min", 60_000), ("s", 1_000)):
+            value, remaining = divmod(remaining, size)
+            if value:
+                parts.append(f"{value} {unit}")
+        if remaining or not parts:
+            parts.append(f"{remaining} ms")
+        return sign + " ".join(parts)
+
+    def set_time_diff_format(self, value: TimeDiffFormat) -> None:
+        if value not in ("duration", "milliseconds", "compact"):
+            raise ValueError(f"Unknown TimeDiff format: {value}")
+        if self.time_diff_format == value:
+            return
+        self.time_diff_format = value
+        if self._rows:
+            self.dataChanged.emit(self.index(0, TIME_DIFF_COLUMN),
+                                  self.index(len(self._rows) - 1, TIME_DIFF_COLUMN),
+                                  [Qt.DisplayRole, Qt.ToolTipRole])
 
     def row_at(self, i: int) -> EventRow | None:
         return self._rows[i] if 0 <= i < len(self._rows) else None
@@ -163,6 +224,8 @@ class EventTableModel(QAbstractTableModel):
             del self._rows[self.max_rows:]
             self.endRemoveRows()
             self.has_older = True
+            last = self.index(len(self._rows) - 1, TIME_DIFF_COLUMN)
+            self.dataChanged.emit(last, last, [Qt.DisplayRole])
         return len(rows)
 
     def append(self, rows: list[EventRow]) -> int:
@@ -174,11 +237,14 @@ class EventTableModel(QAbstractTableModel):
         self.beginInsertRows(QModelIndex(), start, start + len(rows) - 1)
         self._rows.extend(rows)
         self.endInsertRows()
-        excess = len(self._rows) - self.max_rows
+        excess = max(0, len(self._rows) - self.max_rows)
         if excess > 0:
             self.beginRemoveRows(QModelIndex(), 0, excess - 1)
             del self._rows[:excess]
             self.endRemoveRows()
             self.has_newer = True
-            return excess
-        return 0
+        previous_bottom = start - 1 - excess
+        if previous_bottom >= 0:
+            index = self.index(previous_bottom, TIME_DIFF_COLUMN)
+            self.dataChanged.emit(index, index, [Qt.DisplayRole])
+        return excess

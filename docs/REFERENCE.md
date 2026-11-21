@@ -487,6 +487,17 @@ The status bar shows listener state, cumulative received/stored counts, queue si
 storage usage, and a per-second live rate for received, stored, and dropped messages.
 Window size, columns, filters, and time range (including From/To) are saved.
 
+Right-click a table header to enable the optional **TimeDiff** column (hidden
+by default). It shows the difference between a message's **Time**
+and the immediately older loaded message in the filtered list, across all senders.
+By default, the duration uses days (`d`), hours (`h`), minutes (`min`), seconds
+(`s`) and milliseconds (`ms`), omitting zero components (for example
+`1 d 2 h 3 min 4 s 5 ms`). The header menu's **TimeDiff format** switches
+between this display and the total in milliseconds; the selection is saved.
+The oldest loaded row is blank until an older comparison message is loaded.
+Values update as messages are loaded or trimmed from the bounded table window.
+When visible, TimeDiff is included in copied rows; file export remains unchanged.
+
 Text, sender, and application filters use shared rule rows. Previously saved filters
 are converted to rules when loaded. Search matches text in message, host, and
 application as a literal substring by default; it can be slower over long time ranges.

@@ -10,7 +10,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from PySide6.QtCore import QDateTime, QEvent, QSettings, Qt, QTimer, QUrl, Slot
-from PySide6.QtGui import QAction, QCloseEvent, QColor, QDesktopServices, QKeySequence, QPalette
+from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QColor, QDesktopServices, QKeySequence, QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDateTimeEdit, QGroupBox, QFrame, QHBoxLayout, QHeaderView, QLabel, QMainWindow,
     QLineEdit, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSplitter,
@@ -32,7 +32,7 @@ from syslog_monitor.query import (
 from syslog_monitor.service import CaptureService
 from syslog_monitor.stats import RateTracker, StatsSnapshot
 from syslog_monitor.ui import status_text
-from syslog_monitor.ui.event_model import EventTableModel
+from syslog_monitor.ui.event_model import TIME_DIFF_COLUMN, EventTableModel, TimeDiffFormat
 from syslog_monitor.ui.event_table import EventTable
 from syslog_monitor.ui.icons import navigation_icon
 from syslog_monitor.ui.collapsible_panel import ExpandableTool
@@ -370,6 +370,9 @@ class MainWindow(QMainWindow):
         header.customContextMenuRequested.connect(self._show_column_menu)
         for column, width in enumerate((170, 105, 70, 110, 120, 130)):
             self.table.setColumnWidth(column, width)
+        self.table.setColumnWidth(TIME_DIFF_COLUMN, 220)
+        header.moveSection(header.visualIndex(TIME_DIFF_COLUMN), 1)
+        self.table.setColumnHidden(TIME_DIFF_COLUMN, True)
         self.log_view = LogView(self.table, self.model, self.queries, self.list_filter,
                                 self.isVisible, self)
         self.log_view.live_changed.connect(self._live_changed)
@@ -636,11 +639,33 @@ class MainWindow(QMainWindow):
         self.column_menu.clear()
         for column in range(self.model.columnCount()):
             action = self.column_menu.addAction(str(self.model.headerData(column, Qt.Horizontal)))
+            if tooltip := self.model.headerData(column, Qt.Horizontal, Qt.ToolTipRole):
+                action.setToolTip(tooltip)
             action.setCheckable(True)
             action.setChecked(not self.table.isColumnHidden(column))
             action.toggled.connect(
                 lambda visible, index=column, item=action:
                     self._set_column_visible(index, visible, item))
+        self.column_menu.addSeparator()
+        format_menu = self.column_menu.addMenu(tr("TimeDiff format"))
+        group = QActionGroup(format_menu)
+        group.setExclusive(True)
+        formats: tuple[tuple[TimeDiffFormat, str], ...] = (
+            ("duration", tr("Days, hours, minutes, seconds, milliseconds")),
+            ("milliseconds", tr("Milliseconds only")),
+            ("compact", tr("Compact time")),
+        )
+        for value, label in formats:
+            item = format_menu.addAction(label)
+            item.setCheckable(True)
+            item.setChecked(self.model.time_diff_format == value)
+            group.addAction(item)
+            item.triggered.connect(lambda checked=False, choice=value: self._set_time_diff_format(choice))
+
+    def _set_time_diff_format(self, value: TimeDiffFormat) -> None:
+        self.model.set_time_diff_format(value)
+        self._ui_state.setValue("time_diff_format", value)
+        self._ui_state.sync()
 
     def _set_column_visible(self, column: int, visible: bool, action: QAction) -> None:
         if not visible and sum(
@@ -1137,7 +1162,8 @@ class MainWindow(QMainWindow):
         rows = [index.row() for index in self.table.selectionModel().selectedRows()]
         if not rows:
             return
-        QApplication.clipboard().setText(self.model.copy_text(rows))
+        QApplication.clipboard().setText(self.model.copy_text(
+            rows, include_time_diff=not self.table.isColumnHidden(TIME_DIFF_COLUMN)))
         self.statusBar().showMessage(tr("Copied {count} rows", count=len(rows)), 5000)
 
     # ----------------------------------------------------------------- status
@@ -1502,6 +1528,12 @@ class MainWindow(QMainWindow):
 
     def _restore_ui_state(self) -> None:
         s = self._ui_state
+        time_diff_format = s.value("time_diff_format", "duration")
+        if time_diff_format not in ("duration", "milliseconds", "compact"):
+            log.warning("Invalid stored TimeDiff format: %r; using duration", time_diff_format)
+            self.statusBar().showMessage(tr("Invalid TimeDiff format — using duration"), 10000)
+            time_diff_format = "duration"
+        self.model.set_time_diff_format(time_diff_format)
         self.sidebar.set_expanded(str(s.value("sidebar_expanded", False)).lower() == "true")
         stored_rules = s.value("highlight_rules")
         legacy_popup = str(s.value("highlight_popup", True)).lower() not in ("false", "0")
@@ -1546,6 +1578,12 @@ class MainWindow(QMainWindow):
         if stored_visibility is not None:
             try:
                 visibility = json.loads(stored_visibility)
+                if isinstance(visibility, list) and len(visibility) == TIME_DIFF_COLUMN:
+                    visibility.append(False)
+                    header = self.table.horizontalHeader()
+                    source = header.visualIndex(TIME_DIFF_COLUMN)
+                    time_column = header.visualIndex(0)
+                    header.moveSection(source, time_column if source < time_column else time_column + 1)
                 if (not isinstance(visibility, list)
                         or len(visibility) != self.model.columnCount()
                         or any(type(value) is not bool for value in visibility)
@@ -1555,7 +1593,7 @@ class MainWindow(QMainWindow):
                 log.warning("Could not read stored column visibility; showing all columns")
                 self.statusBar().showMessage(
                     tr("Could not read stored column visibility — showing all columns"), 10000)
-                visibility = [True] * self.model.columnCount()
+                visibility = [True] * TIME_DIFF_COLUMN + [False]
             for index, visible in enumerate(visibility):
                 self.table.setColumnHidden(index, not visible)
         index = int(s.value("range_index", DEFAULT_RANGE_INDEX))

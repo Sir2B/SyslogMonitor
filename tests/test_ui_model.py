@@ -1,5 +1,8 @@
+import pytest
+
+from conftest import BASE_MS
 from syslog_monitor.query import EventRow, HighlightRule
-from syslog_monitor.ui.event_model import EventTableModel
+from syslog_monitor.ui.event_model import TIME_DIFF_COLUMN, EventTableModel
 from syslog_monitor.ui.palette import HIGHLIGHT_COLOR, HIGHLIGHT_TEXT_COLOR
 from PySide6.QtCore import Qt
 
@@ -66,7 +69,7 @@ def ids(model):
 def test_reset_and_display(qtbot):
     model = EventTableModel(max_rows=10)
     model.reset_rows(rows([5, 4, 3]), has_older=True, has_newer=False)
-    assert model.rowCount() == 3 and model.columnCount() == 7
+    assert model.rowCount() == 3 and model.columnCount() == 8
     assert model.data(model.index(0, 1)) == "Error"
     assert model.data(model.index(0, 5)) == "app[7]"
     assert model.data(model.index(0, 6)) == "m5 ⏎ x"
@@ -110,5 +113,85 @@ def test_copy_thousands_of_rows_in_table_order(qtbot):
     assert copied[-1][-1] == "m1\nx"
     assert model.copy_text([2, 0, 2]) == model.copy_text([0, 2])
     assert model.copy_text([]) == ""
+
+
+def test_time_diff_uses_adjacent_loaded_times_and_optional_copy(qtbot):
+    model = EventTableModel()
+    model.reset_rows([
+        rows([3])[0]._replace(received_at=2000),
+        rows([2])[0]._replace(received_at=1250, source_ip="192.0.2.2"),
+        rows([1])[0]._replace(received_at=1250),
+    ], has_older=True, has_newer=False)
+    assert [model.index(i, TIME_DIFF_COLUMN).data() for i in range(3)] == ["750 ms", "0 ms", ""]
+    original = list(csv.reader(io.StringIO(model.copy_text([0, 2])), delimiter="\t"))
+    copied = list(csv.reader(io.StringIO(model.copy_text([0, 2], include_time_diff=True)), delimiter="\t"))
+    assert [row[1] for row in copied] == ["750 ms", ""]
+    assert [row[:1] + row[2:] for row in copied] == original
+    assert copied[0][-1] == "m3\nx"
+
+
+def test_time_diff_formats_durations_and_switches_existing_rows(qtbot):
+    model = EventTableModel()
+    model.reset_rows([rows([2])[0]._replace(received_at=93_784_005),
+                      rows([1])[0]._replace(received_at=0)],
+                     has_older=False, has_newer=False)
+    index = model.index(0, TIME_DIFF_COLUMN)
+    assert index.data() == "1 d 2 h 3 min 4 s 5 ms"
+    assert index.data(Qt.ToolTipRole).startswith(index.data())
+    with qtbot.waitSignal(model.dataChanged) as signal:
+        model.set_time_diff_format("milliseconds")
+    assert signal.args[0] == index and Qt.DisplayRole in signal.args[2]
+    assert index.data() == "93784005 ms"
+    assert model.index(1, TIME_DIFF_COLUMN).data() == ""
+    copied = next(csv.reader(io.StringIO(model.copy_text([0], include_time_diff=True)), delimiter="\t"))
+    assert copied[1] == "93784005 ms"
+    model.set_time_diff_format("duration")
+    for value, expected in ((0, "0 ms"), (999, "999 ms"), (1000, "1 s"),
+                            (60_001, "1 min 1 ms"), (3_600_000, "1 h"),
+                            (86_400_000, "1 d"), (-1001, "-1 s 1 ms")):
+        model.reset_rows([rows([2])[0]._replace(received_at=value),
+                          rows([1])[0]._replace(received_at=0)], has_older=False, has_newer=False)
+        assert model.index(0, TIME_DIFF_COLUMN).data() == expected
+
+
+def test_time_diff_updates_page_boundaries_on_load_and_trim(qtbot):
+    model = EventTableModel(max_rows=3)
+    model.reset_rows(rows([50, 30]), has_older=True, has_newer=False)
+    assert model.index(1, TIME_DIFF_COLUMN).data() == ""
+    with qtbot.waitSignal(model.dataChanged) as signal:
+        model.append(rows([20]))
+    assert signal.args[0].row() == 1 and signal.args[0].column() == TIME_DIFF_COLUMN
+    assert [model.index(i, TIME_DIFF_COLUMN).data() for i in range(3)] == ["20 ms", "10 ms", ""]
+    with qtbot.waitSignal(model.dataChanged) as signal:
+        model.prepend(rows([80]))
+    assert signal.args[0].row() == 2
+    assert ids(model) == [80, 50, 30]
+    assert [model.index(i, TIME_DIFF_COLUMN).data() for i in range(3)] == ["30 ms", "20 ms", ""]
+    with qtbot.waitSignal(model.dataChanged) as signal:
+        assert model.append(rows([20, 10])) == 2
+    assert signal.args[0].row() == 0
+    assert ids(model) == [30, 20, 10]
+    assert [model.index(i, TIME_DIFF_COLUMN).data() for i in range(3)] == ["10 ms", "10 ms", ""]
+    model.reset_rows(rows([100]), has_older=False, has_newer=False)
+    assert model.index(0, TIME_DIFF_COLUMN).data() == ""
+
+
+@pytest.mark.parametrize("milliseconds, expected", [
+    (0, "0.000"), (999, "0.999"), (1000, "1.000"), (-1, "-0.001"),
+    (60_000, "1:00.000"), (61_001, "1:01.001"), (3_600_000, "1:00:00.000"),
+    (32_397_123, "8:59:57.123"), (86_400_000, "1 00:00:00.000"),
+    (118_797_123, "1 08:59:57.123"), (-1001, "-1.001"),
+    (8_640_000_999, "100 00:00:00.999"),
+])
+def test_compact_time_diff_keeps_days_sign_and_milliseconds(qtbot, milliseconds, expected):
+    model = EventTableModel()
+    model.reset_rows([rows([2])[0]._replace(received_at=BASE_MS + milliseconds),
+                      rows([1])[0]._replace(received_at=BASE_MS)], has_older=False, has_newer=False)
+    model.set_time_diff_format("compact")
+    assert model.index(0, TIME_DIFF_COLUMN).data() == expected
+    assert model.index(1, TIME_DIFF_COLUMN).data() == ""
+    assert model.index(0, TIME_DIFF_COLUMN).data(Qt.ToolTipRole).startswith(expected)
+    copied = next(csv.reader(io.StringIO(model.copy_text([0], include_time_diff=True)), delimiter="\t"))
+    assert copied[1] == expected
 import csv
 import io

@@ -88,6 +88,7 @@ Pages keep their state and running jobs while you switch. The app always starts 
 | **Time range** | Choose a recent period or set optional From/To boundaries. |
 | **Clear view** | Show messages received from now on. **Nothing is deleted.** |
 | **Table header** | Right-click to show or hide columns. |
+| **TimeDiff** | Optional difference to the older loaded message. The header menu offers a written duration, milliseconds, or compact time without leading zero units: `1 08:59:57.123`, `8:59:57.123`, `1:01.001`, or `1.001`. |
 | **Details** | Select a message to inspect its full text, raw data, and parser notes. |
 
 | Shortcut | Action |

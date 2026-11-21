@@ -505,6 +505,94 @@ def test_table_columns_can_be_hidden_and_visibility_is_saved(qtbot, window):
                for index in range(window.model.columnCount())) == 1
 
 
+def test_optional_time_diff_is_saved_and_included_in_copy_when_visible(qtbot, window):
+    import csv
+    import io
+
+    from syslog_monitor.ui.event_model import TIME_DIFF_COLUMN
+
+    assert window.table.isColumnHidden(TIME_DIFF_COLUMN)
+    send(window, "<134>Nov 25 00:00:00 host app: first",
+         "<134>Nov 25 00:00:01 host app: second")
+    qtbot.waitUntil(lambda: window.model.rowCount() == 2)
+    window.table.selectRow(0)
+    window.copy_action.trigger()
+    original = next(csv.reader(io.StringIO(QApplication.clipboard().text()), delimiter="\t"))
+    assert len(original) == 7
+    window._populate_column_menu()
+    action = next(action for action in window.column_menu.actions() if action.text() == "TimeDiff")
+    assert not action.isChecked() and "older loaded" in action.toolTip()
+    action.trigger()
+    assert not window.table.isColumnHidden(TIME_DIFF_COLUMN)
+    window.copy_action.trigger()
+    copied = next(csv.reader(io.StringIO(QApplication.clipboard().text()), delimiter="\t"))
+    assert copied[1] == window.model.index(0, TIME_DIFF_COLUMN).data()
+    assert copied[:1] + copied[2:] == original
+    window._save_ui_state()
+    window.table.setColumnHidden(TIME_DIFF_COLUMN, True)
+    window._restore_ui_state()
+    assert not window.table.isColumnHidden(TIME_DIFF_COLUMN)
+
+
+def test_time_diff_preserves_legacy_column_visibility(qtbot, window):
+    import json
+
+    from PySide6.QtGui import QStandardItemModel
+    from PySide6.QtWidgets import QTableView
+    from syslog_monitor.ui.event_model import TIME_DIFF_COLUMN
+
+    table = QTableView()
+    qtbot.addWidget(table)
+    table.setModel(QStandardItemModel(0, 7, table))
+    table.horizontalHeader().moveSection(3, 0)
+    window._ui_state.setValue("columns", table.horizontalHeader().saveState())
+    legacy = [True, False, True, False, True, False, True]
+    window._ui_state.setValue("visible_columns", json.dumps(legacy))
+    window.table.setColumnHidden(TIME_DIFF_COLUMN, False)
+    window._restore_ui_state()
+    assert [not window.table.isColumnHidden(index) for index in range(8)] == legacy + [False]
+    header = window.table.horizontalHeader()
+    assert header.visualIndex(3) == 0
+    assert header.visualIndex(TIME_DIFF_COLUMN) == header.visualIndex(0) + 1
+
+
+def test_time_diff_format_menu_and_persistence(qtbot, window):
+    from syslog_monitor.ui.event_model import TIME_DIFF_COLUMN
+
+    assert window.model.time_diff_format == "duration"
+    window._populate_column_menu()
+    submenu = next(action.menu() for action in window.column_menu.actions()
+                   if action.menu() and action.text() == "TimeDiff format")
+    duration, milliseconds, compact = submenu.actions()
+    assert duration.isChecked() and not milliseconds.isChecked() and not compact.isChecked()
+    milliseconds.trigger()
+    assert window.model.time_diff_format == "milliseconds"
+    assert window._ui_state.value("time_diff_format") == "milliseconds"
+    window._set_time_diff_format("duration")
+    window._ui_state.setValue("time_diff_format", "milliseconds")
+    window._restore_ui_state()
+    assert window.model.time_diff_format == "milliseconds"
+    assert window.table.isColumnHidden(TIME_DIFF_COLUMN)
+    window._populate_column_menu()
+    submenu = next(action.menu() for action in window.column_menu.actions()
+                   if action.menu() and action.text() == "TimeDiff format")
+    assert submenu.actions()[1].isChecked()
+    submenu.actions()[0].trigger()
+    assert window.model.time_diff_format == "duration"
+    assert window._ui_state.value("time_diff_format") == "duration"
+    submenu.actions()[2].trigger()
+    assert window.model.time_diff_format == "compact"
+    assert window._ui_state.value("time_diff_format") == "compact"
+    window._set_time_diff_format("duration")
+    window._ui_state.setValue("time_diff_format", "compact")
+    window._restore_ui_state()
+    assert window.model.time_diff_format == "compact"
+    window._ui_state.setValue("time_diff_format", "invalid")
+    window._restore_ui_state()
+    assert window.model.time_diff_format == "duration"
+    assert "Invalid TimeDiff format" in window.statusBar().currentMessage()
+
+
 def test_zoom_shortcuts_and_factor_are_saved(qtbot, window):
     assert window.zoom_controller.factor == 1.0
     window.zoom_in_action.trigger()

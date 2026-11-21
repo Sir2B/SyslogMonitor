@@ -1,6 +1,15 @@
 """German UI translations."""
 
 GERMAN_TRANSLATIONS = {
+    "Time since the immediately older loaded message in the filtered list, "
+    "using the same timestamps as Time. Blank when no older comparison message is loaded.":
+        "Zeit seit der unmittelbar älteren geladenen Nachricht in der gefilterten Liste, "
+        "anhand derselben Zeitstempel wie Zeit. Leer, wenn keine ältere Vergleichsnachricht geladen ist.",
+    "TimeDiff format": "TimeDiff-Format",
+    "Days, hours, minutes, seconds, milliseconds": "Tage, Stunden, Minuten, Sekunden, Millisekunden",
+    "Milliseconds only": "Nur Millisekunden",
+    "Compact time": "Kompakte Zeit",
+    "Invalid TimeDiff format — using duration": "Ungültiges TimeDiff-Format – Dauer wird verwendet",
     "Search pages, functions and settings...": "Seiten, Funktionen und Einstellungen suchen...",
     "No matching pages, functions or settings.": "Keine passenden Seiten, Funktionen oder Einstellungen.",
     "Search everywhere": "Programmweite Suche",
