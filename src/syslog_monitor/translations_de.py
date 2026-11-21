@@ -1,6 +1,14 @@
 """German UI translations."""
 
 GERMAN_TRANSLATIONS = {
+    "Search pages, functions and settings...": "Seiten, Funktionen und Einstellungen suchen...",
+    "No matching pages, functions or settings.": "Keine passenden Seiten, Funktionen oder Einstellungen.",
+    "Search everywhere": "Programmweite Suche",
+    "Search pages and functions...": "Seiten und Funktionen suchen...",
+    "Search results": "Suchergebnisse",
+    "No matching pages or functions.": "Keine passenden Seiten oder Funktionen.",
+    "Enter: open  |  Esc: close": "Enter: öffnen  |  Esc: schließen",
+    "Search logs": "Logs durchsuchen",
     "Identical text": "Identischer Text",
     "Pattern (regex)": "Muster (Regex)",
     "Count messages with exactly the same text.": "Nachrichten mit exakt gleichem Text zählen.",

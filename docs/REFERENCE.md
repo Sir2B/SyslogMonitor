@@ -38,7 +38,9 @@ python -m syslog_monitor   # alternatively
 
 Only one instance can run at a time. A second launch reports that the application is
 already running. On Windows, the application sets its own AppUserModelID so the taskbar
-shows the Syslog Monitor icon rather than the Python icon.
+shows the Syslog Monitor icon rather than the Python icon. Its refreshed design
+keeps the log lines and green/gray/red status indicator, with a subtle blue
+gradient, rounded lines, and a clearer outline around the status indicator.
 
 ### Firewall
 
@@ -451,6 +453,17 @@ one every 10 seconds) and include up to the three newest messages and the total 
 Click a notification to open the window.
 
 ### Filters, table, and status
+
+Use the magnifying glass in the sidebar or **Ctrl+K** from any page to search
+pages and application functions by name or description. Arrow keys choose a
+result, **Enter** opens or executes it, and **Esc** closes the search.
+Individual settings are searchable as well: for example, **IP-Adresse**,
+**UDP port**, **TLS certificate**, **Speicherlimit**, or **MCP address**.
+Selecting a setting opens the settings page, scrolls to the field and briefly
+highlights it. Disabled fields stay disabled; their enabling checkbox receives
+focus instead. Searching never changes or applies settings.
+Unavailable actions are shown disabled. **Search logs** opens the existing
+message search; **Ctrl+F** still searches logs directly.
 
 The Logs page starts with three compact fields in one row: blue filters, purple
 highlights, and green search. Click an icon to smoothly expand its own field

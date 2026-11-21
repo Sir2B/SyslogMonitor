@@ -60,8 +60,9 @@ def test_panel_animation_keeps_toggle_visible_and_handles_rapid_clicks(qtbot, wi
     button.click()
     button.click()
     qtbot.waitUntil(lambda: card.panel.animation.state() == QAbstractAnimation.Stopped)
+    qtbot.waitUntil(lambda: card.width_animation.state() == QAbstractAnimation.Stopped)
     qtbot.waitUntil(lambda: card.width() > width)
-    assert card.width() >= 600, (card.width(), window.rules_splitter.width(), window.log_page.width())
+    qtbot.waitUntil(lambda: card.width() >= 600)
     assert card.panel.expanded and card.panel.height() > 0
     window.zoom_controller.set_zoom(1.5)
     assert card.panel.maximumHeight() == 16777215
@@ -135,7 +136,7 @@ def test_client_checks_dialog_keeps_normal_receiver_unchanged(qtbot, window):
 def test_sidebar_navigation_is_compact_expandable_and_stateful(qtbot, window):
     assert window.current_page == "logs"
     assert list(window.sidebar.buttons) == [
-        "logs", "analysis", "import", "export", "validation", "receive", "settings", "about",
+        "search", "logs", "analysis", "import", "export", "validation", "receive", "settings", "about",
         "quit"]
     collapsed_width = window.sidebar.width()
     compact_icon = window.sidebar.buttons["logs"].iconSize()

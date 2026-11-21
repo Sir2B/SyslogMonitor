@@ -359,3 +359,17 @@ def test_app_icon_exports_multi_resolution_ico(qtbot):
         assert width == (0 if size == 256 else size)
         image = QImage.fromData(data[offset:offset + length], "PNG")
         assert (image.width(), image.height()) == (size, size)
+
+
+def test_refreshed_app_icon_preserves_status_and_transparency(qtbot):
+    from syslog_monitor.ui.icons import ICO_SIZES, STATE_COLORS, app_pixmap
+
+    for size in ICO_SIZES:
+        for state, color in STATE_COLORS.items():
+            image = app_pixmap(size, state).toImage()
+            assert image.pixelColor(0, 0).alpha() == 0
+            assert image.pixelColor(round(49 * size / 64), round(49 * size / 64)) == color
+        image = app_pixmap(size).toImage()
+        top = image.pixelColor(round(9 * size / 64), round(10 * size / 64))
+        bottom = image.pixelColor(round(9 * size / 64), round(53 * size / 64))
+        assert top.lightness() > bottom.lightness()

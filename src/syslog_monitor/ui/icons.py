@@ -5,7 +5,7 @@ from __future__ import annotations
 import struct
 
 from PySide6.QtCore import QBuffer, QIODevice, Qt
-from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPalette, QPen, QPixmap
+from PySide6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPalette, QPen, QPixmap
 
 STATE_COLORS = {
     "running": QColor(40, 160, 70),
@@ -84,14 +84,19 @@ def app_pixmap(size: int = _DESIGN_SIZE, state: str = "running") -> QPixmap:
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.Antialiasing)
     painter.scale(size / _DESIGN_SIZE, size / _DESIGN_SIZE)
-    painter.setBrush(QColor(40, 60, 90))
+    background = QLinearGradient(4, 4, 60, 60)
+    background.setColorAt(0, QColor(47, 78, 112))
+    background.setColorAt(1, QColor(25, 42, 65))
+    painter.setBrush(background)
+    painter.setPen(QPen(QColor(75, 109, 143), 1))
+    painter.drawRoundedRect(4, 4, 56, 56, 12, 12)
     painter.setPen(Qt.NoPen)
-    painter.drawRoundedRect(4, 4, 56, 56, 10, 10)
     for i, (width, color) in enumerate(((40, QColor(220, 230, 240)), (28, QColor(245, 150, 20)),
                                         (34, QColor(220, 230, 240)))):
         painter.setBrush(color)
-        painter.drawRect(12, 14 + i * 11, width, 6)
+        painter.drawRoundedRect(12, 14 + i * 11, width, 6, 2, 2)
     painter.setBrush(STATE_COLORS.get(state, STATE_COLORS["stopped"]))
+    painter.setPen(QPen(QColor(25, 42, 65), 2.5))
     painter.drawEllipse(38, 38, 22, 22)
     painter.end()
     return pixmap

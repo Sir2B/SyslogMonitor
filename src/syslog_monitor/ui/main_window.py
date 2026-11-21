@@ -42,6 +42,7 @@ from syslog_monitor.ui.diagnostics_dialog import DiagnosticsDialog
 from syslog_monitor.ui.export_dialog import ExportDialog
 from syslog_monitor.ui.import_dialog import ImportDialog
 from syslog_monitor.ui.filter_bar import ALL_SEVERITIES, FilterBar
+from syslog_monitor.ui.global_search import GlobalSearchDialog
 from syslog_monitor.ui.firewall_status import Checker, FirewallMonitor
 from syslog_monitor.ui.formatting import format_count, format_ts
 from syslog_monitor.ui.highlight_alerts import MAX_LISTED, HighlightAlerter
@@ -56,7 +57,7 @@ from syslog_monitor.ui.navigation import NavigationRail
 from syslog_monitor.ui.palette import apply_theme, is_dark
 from syslog_monitor.ui.query_worker import QueryClient
 from syslog_monitor.ui.archive_source import SourceSelector
-from syslog_monitor.ui.settings_dialog import SettingsDialog
+from syslog_monitor.ui.settings_dialog import SETTING_SEARCH_TARGETS, SettingsDialog
 from syslog_monitor.ui.tray import TrayController
 from syslog_monitor.ui.update_check import DOWNLOAD_URL, UpdateChecker
 from syslog_monitor.ui.zoom import MAX_ZOOM, MIN_ZOOM, ZoomController
@@ -151,6 +152,7 @@ class MainWindow(QMainWindow):
         self.update_checker.available.connect(self._show_update)
         self.update_checker.set_enabled(service.settings.update_check_enabled)
         self._install_zoom_shortcuts()
+        self._install_global_search()
         self.tray = TrayController(self) if tray_enabled else None
         if self.tray:
             self.tray.open_requested.connect(self.show_and_raise)
@@ -455,6 +457,12 @@ class MainWindow(QMainWindow):
         self.pages.addWidget(central)
         self._pages["logs"] = central
         self.sidebar = NavigationRail()
+        self.global_search_action = QAction(tr("Search everywhere"), self, shortcut=QKeySequence("Ctrl+K"))
+        self.global_search_action.setShortcutContext(Qt.ApplicationShortcut)
+        self.global_search_action.setToolTip(tr("Search pages, functions and settings..."))
+        self.global_search_action.triggered.connect(lambda: self.global_search_dialog.open_search())
+        self.addAction(self.global_search_action)
+        self.sidebar.add_item("search", self.global_search_action, page=False)
         self.logs_action = QAction(tr("Logs"), self)
         self.logs_action.triggered.connect(lambda: self.show_page("logs"))
         for name, action in (
@@ -525,6 +533,38 @@ class MainWindow(QMainWindow):
         self.zoom_out_action.triggered.connect(lambda: self.zoom_controller.adjust(-1))
         self.zoom_reset_action.triggered.connect(lambda: self.zoom_controller.set_zoom(1.0))
 
+    def _install_global_search(self) -> None:
+        actions = [self.logs_action, self.analysis_action, self.import_action, self.export_action,
+                   self.diagnostics_action, self.settings_action, self.about_action]
+        for name, title in (("filter", tr("Filter")), ("highlight", tr("Highlights")),
+                            ("search", tr("Search logs"))):
+            action = QAction(self.panel_buttons[name].icon(), title, self)
+            action.triggered.connect(
+                lambda checked=False, key=name: self._open_log_tool(key))
+            actions.append(action)
+        actions.extend([self.latest_action, self.clear_view_action, self.live_action,
+                        self.listen_action, self.inspector_action, self.reset_zoom_action,
+                        self.zoom_in_action, self.zoom_out_action, self.zoom_reset_action])
+        for name, (label, keywords) in SETTING_SEARCH_TARGETS.items():
+            title = f"{tr('Settings')} > {tr(label).rstrip(':')}"
+            action = QAction(self.settings_action.icon(), title, self)
+            action.setToolTip(f"{tr(label)} {keywords}")
+            action.triggered.connect(lambda checked=False, key=name: self._open_setting(key))
+            actions.append(action)
+        self.global_search_dialog = GlobalSearchDialog(actions, self)
+
+    def _open_setting(self, name: str) -> None:
+        self.show_page("settings")
+        if self._settings_page is None:
+            raise RuntimeError("Settings page was not created")
+        self._settings_page.focus_setting(name)
+
+    def _open_log_tool(self, name: str) -> None:
+        self.show_page("logs")
+        self._open_tool(name)
+        if name == "search":
+            self.search_text.setFocus()
+
     def _zoom_changed(self, factor: float) -> None:
         for card in self.tool_cards.values():
             card.panel.finish_transition()
@@ -538,9 +578,7 @@ class MainWindow(QMainWindow):
             f"Zoom: {factor:.0%} (Ctrl+0 to reset)", 2500)
 
     def focus_search(self) -> None:
-        self.show_page("logs")
-        self._open_tool("search")
-        self.search_text.setFocus()
+        self._open_log_tool("search")
 
     def _open_tool(self, name: str) -> None:
         for key, button in self.panel_buttons.items():
