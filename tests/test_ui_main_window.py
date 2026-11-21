@@ -2,10 +2,121 @@
 
 import time
 import pytest
-from PySide6.QtCore import QPoint, QSettings, Qt
+from PySide6.QtCore import QAbstractAnimation, QPoint, QSettings, Qt
 from PySide6.QtWidgets import QApplication
 from syslog_monitor.query import FilterRule, HighlightRule
 from ui_test_helpers import send
+
+
+@pytest.mark.parametrize("window", ["compact"], indirect=True)
+def test_compact_panel_bar_opens_sections_and_preserves_filters(qtbot, window):
+    assert all(card.panel.isHidden() for card in window.tool_cards.values())
+    assert all(not button.isChecked() for button in window.panel_buttons.values())
+    buttons = list(window.panel_buttons.values())
+    assert all(not button.icon().isNull() and button.accessibleName() for button in buttons)
+    assert len({button.mapTo(window, QPoint()).y() for button in buttons}) == 1
+    window.panel_buttons["filter"].click()
+    assert not window.filter_section.panel.isHidden() and window.highlight_section.panel.isHidden()
+    row = window.filter_bar.add_rule(FilterRule(value="disk"))
+    window.filter_bar.add_rule(FilterRule(value="off", enabled=False))
+    window.filter_bar.add_rule(FilterRule(value="(", regex=True))
+    qtbot.waitUntil(lambda: window.panel_buttons["filter"].text() == "1", timeout=2000)
+    window.panel_buttons["filter"].click()
+    qtbot.waitUntil(window.filter_section.panel.isHidden)
+    assert window.filter_bar.current_filter().rules[0] == row.rule()
+    window.filter_bar.set_quick("app_name", {"app"})
+    window.filter_bar.set_severities({3})
+    window.filter_bar.facility.setCurrentIndex(window.filter_bar.facility.findData(1))
+    assert window.panel_buttons["filter"].text() == "4"
+    window.filter_bar.reset()
+    assert window.panel_buttons["filter"].text() == ""
+    window.highlights.rule_rows[0].enabled.click()
+    assert window.panel_buttons["highlight"].text() == ""
+    window.panel_buttons["highlight"].click()
+    assert not window.highlight_section.panel.isHidden() and window.filter_section.panel.isHidden()
+    window.panel_buttons["highlight"].click()
+    qtbot.waitUntil(window.highlight_section.panel.isHidden)
+    window.focus_search()
+    assert window.panel_buttons["search"].isChecked() and window.search_text.hasFocus()
+    window.panel_buttons["search"].click()
+    qtbot.waitUntil(window.search_section.panel.isHidden)
+
+
+@pytest.mark.parametrize("window", ["compact"], indirect=True)
+def test_panel_animation_keeps_toggle_visible_and_handles_rapid_clicks(qtbot, window):
+    from PySide6.QtCore import QAbstractAnimation
+
+    button = window.panel_buttons["filter"]
+    card = window.filter_section
+    window.resize(1300, 750)
+    QApplication.processEvents()
+    position = button.mapTo(window, QPoint())
+    width = card.width()
+    button.click()
+    qtbot.waitUntil(lambda: card.panel.maximumHeight() > 0)
+    assert card.panel.animation.state() == QAbstractAnimation.Running
+    assert button.isVisible() and button.mapTo(window, QPoint()) == position, (
+        card.geometry(), button.geometry(), card.collapsed_width(), window.rules_splitter.geometry())
+    button.click()
+    button.click()
+    qtbot.waitUntil(lambda: card.panel.animation.state() == QAbstractAnimation.Stopped)
+    qtbot.waitUntil(lambda: card.width() > width)
+    assert card.width() >= 600, (card.width(), window.rules_splitter.width(), window.log_page.width())
+    assert card.panel.expanded and card.panel.height() > 0
+    window.zoom_controller.set_zoom(1.5)
+    assert card.panel.maximumHeight() == 16777215
+    window.zoom_controller.set_zoom(1.0)
+    button.click()
+    qtbot.waitUntil(card.panel.isHidden)
+    assert button.isVisible() and not button.isChecked()
+
+
+@pytest.mark.parametrize("window", ["compact"], indirect=True)
+@pytest.mark.parametrize("name", ["filter", "highlight", "search"])
+def test_open_tool_provides_editing_space_and_resizes(qtbot, window, name):
+    window.resize(1300, 750)
+    QApplication.processEvents()
+    card = window.tool_cards[name]
+    window.panel_buttons[name].click()
+    qtbot.waitUntil(lambda: card.width_animation.state() == QAbstractAnimation.Stopped)
+    qtbot.waitUntil(lambda: card.width() >= 600)
+    assert card.panel.height() >= card.panel.content.minimumHeight()
+    buttons = list(window.panel_buttons.values())
+    assert len({button.mapTo(window, QPoint()).y() for button in buttons}) == 1
+    if name == "search":
+        assert card.rect().contains(window.search_text.mapTo(card, window.search_text.rect().center()))
+    else:
+        panel = window.filter_bar if name == "filter" else window.highlights
+        panel.add_rule_button.click()
+        qtbot.waitUntil(lambda: card.width_animation.state() == QAbstractAnimation.Stopped)
+        qtbot.wait(100)
+        viewport = card.panel.content.viewport()
+        row = panel.rule_rows[-1]
+        for widget in (row.value, row.edit_button):
+            assert viewport.rect().contains(widget.mapTo(viewport, widget.rect().center()))
+    width = card.width()
+    window.resize(window.width() + 300, window.height())
+    qtbot.waitUntil(lambda: card.width() > width + 200)
+    window.panel_buttons[name].click()
+    qtbot.waitUntil(lambda: card.width() == card.collapsed_width())
+    qtbot.waitUntil(card.panel.isHidden)
+
+
+def test_sidebar_width_animates_and_can_reverse(qtbot, window):
+    from PySide6.QtCore import QAbstractAnimation
+
+    rail = window.sidebar
+    original = rail.width()
+    rail.toggle.click()
+    qtbot.waitUntil(lambda: rail.width() > original)
+    assert rail.width_animation.state() == QAbstractAnimation.Running
+    rail.toggle.click()
+    rail.toggle.click()
+    qtbot.waitUntil(lambda: rail.width_animation.state() == QAbstractAnimation.Stopped)
+    assert rail.expanded and rail.width() > original
+    rail.toggle.click()
+    qtbot.waitUntil(lambda: rail.width_animation.state() == QAbstractAnimation.Stopped)
+    qtbot.waitUntil(lambda: rail.width() == original)
 
 
 def test_client_checks_dialog_keeps_normal_receiver_unchanged(qtbot, window):
@@ -219,13 +330,12 @@ def test_time_controls_are_grouped_with_minimap(qtbot, window):
     assert window.highlights._editors.isHidden()
     assert window.highlights.rule_rows[0].summary_button.isVisible()
     assert window.filter_section.geometry().right() < window.highlight_section.geometry().left()
-    assert window.filters_scroll.parent() is window.filter_section
-    assert window.search_text.parent().parent() is window.search_section
+    assert window.filters_scroll.parent() is window.filter_section.panel
+    assert window.search_text.parent().parent() is window.search_section.panel
     assert window.rules_splitter.geometry().bottom() < section.geometry().top()
-    assert window.splitter.width() == window.rules_splitter.width()
+    assert window.splitter.width() >= window.rules_splitter.width()
     assert window.mode_label.parentWidget() is window.statusBar()
-    assert window.rules_splitter.handleWidth() == 17
-    assert "palette(mid)" in window.rules_splitter.styleSheet()
+    assert window.rules_splitter.handleWidth() == 6
     # the long range label must not force a wide window (snapping to half screen)
     window.minimap_range_label.setText("Minimap: 2026-10-24 19:10:20 – 2026-10-25 19:10:26 (automatic)")
     assert section.minimumSizeHint().width() < (
@@ -244,6 +354,8 @@ def test_top_rules_scroll_without_shrinking_message_list(qtbot, window):
     def settle_rules_layout():
         # The panel height is updated by a timer before its parent layout is recalculated.
         qtbot.waitUntil(lambda: not window._rules_height_timer.isActive())
+        qtbot.waitUntil(lambda: all(card.width_animation.state() == QAbstractAnimation.Stopped
+                                   for card in window.tool_cards.values()))
         window.centralWidget().layout().activate()
         qtbot.wait(100)
 
@@ -262,17 +374,6 @@ def test_top_rules_scroll_without_shrinking_message_list(qtbot, window):
     assert window.rules_splitter.height() >= height
     assert window.table.height() <= table_height
     row = window.highlights.rule_rows[0]
-    window.rules_splitter.setSizes([700, 500])
-    qtbot.wait(20)
-    window._save_ui_state()
-    sizes = window.rules_splitter.sizes()
-    window.rules_splitter.setSizes([500, 700])
-    qtbot.wait(20)
-    window._restore_ui_state()
-    qtbot.wait(20)
-    restored_sizes = window.rules_splitter.sizes()
-    assert abs(restored_sizes[0] / sum(restored_sizes) - sizes[0] / sum(sizes)) < 0.02
-    row = window.highlights.rule_rows[0]
     window.highlights.edit_rule(row)
     assert window.highlights._editors.currentWidget() is row.editor
 
@@ -285,24 +386,22 @@ def test_rules_height_grows_to_three_rows_then_scrolls_and_shrinks(qtbot, window
         panel._flow_layout.itemAt(index).sizeHint().height()
         for panel in (window.filter_bar, window.highlights)
         for index in range(panel._flow_layout.count()))
-    margins = window.filter_section.layout().contentsMargins()
-    row_height += margins.top() + margins.bottom() + 2
-    qtbot.waitUntil(lambda: window.rules_splitter.height() <= row_height + 6)
-    initial_height = window.rules_splitter.height()
+    qtbot.waitUntil(lambda: window.highlights_scroll.height() <= row_height + 6)
+    initial_height = window.highlights_scroll.height()
     assert initial_height <= row_height + 6
     for index in range(30):
         window.highlights.add_rule(HighlightRule(f"Highlight example {index}"))
-    qtbot.waitUntil(lambda: window.rules_splitter.height() > initial_height)
+    qtbot.waitUntil(lambda: window.highlights_scroll.height() > initial_height)
     qtbot.waitUntil(lambda: window.highlights_scroll.verticalScrollBar().maximum() > 0)
-    capped_height = window.rules_splitter.height()
+    capped_height = window.highlights_scroll.height()
     assert capped_height <= 3 * row_height + 6
     for index in range(10):
         window.highlights.add_rule(HighlightRule(f"Additional example {index}"))
     qtbot.wait(50)
-    assert window.rules_splitter.height() == capped_height
+    assert window.highlights_scroll.height() == capped_height
     for row in list(window.highlights.rule_rows[1:]):
         window.highlights.remove_rule(row)
-    qtbot.waitUntil(lambda: window.rules_splitter.height() <= initial_height)
+    qtbot.waitUntil(lambda: window.highlights_scroll.height() <= initial_height)
 
 
 @pytest.mark.parametrize("existing", [0, 12])
@@ -319,6 +418,8 @@ def test_new_rule_close_buttons_are_visible_in_main_window(qtbot, window, existi
         row = panel.rule_rows[-1]
         button = row.edit_button
         qtbot.waitUntil(lambda: button.isVisible() and not window._rules_height_timer.isActive())
+        qtbot.waitUntil(lambda: all(card.panel.maximumHeight() in (0, 16777215)
+                                   for card in window.tool_cards.values()))
         qtbot.wait(100)
         viewport = scroll.viewport()
         center = button.mapTo(viewport, button.rect().center())

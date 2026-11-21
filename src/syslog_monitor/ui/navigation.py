@@ -1,6 +1,6 @@
 """Compact, keyboard-accessible navigation rail."""
 
-from PySide6.QtCore import QEvent, QSize, Qt, Signal
+from PySide6.QtCore import QEasingCurve, QEvent, QSize, Qt, QVariantAnimation, Signal
 from PySide6.QtGui import QAction, QActionGroup
 from PySide6.QtWidgets import QScrollArea, QSizePolicy, QStyle, QToolButton, QVBoxLayout, QWidget
 
@@ -49,6 +49,11 @@ class NavigationRail(QScrollArea):
         self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Expanding)
         self.expanded = False
         self.buttons: dict[str, NavigationButton] = {}
+        self.width_animation = QVariantAnimation(self)
+        self.width_animation.setDuration(180)
+        self.width_animation.setEasingCurve(QEasingCurve.InOutCubic)
+        self.width_animation.valueChanged.connect(lambda value: self.setFixedWidth(int(value)))
+        self.width_animation.finished.connect(self.finish_transition)
         self._group = QActionGroup(self)
         self._group.setExclusive(True)
         body = QWidget()
@@ -118,6 +123,9 @@ class NavigationRail(QScrollArea):
         button.updateGeometry()
 
     def set_expanded(self, expanded: bool) -> None:
+        changed = expanded != self.expanded
+        start = self.width()
+        self.width_animation.stop()
         self.expanded = expanded
         title = tr("Collapse sidebar") if expanded else tr("Expand sidebar")
         self.toggle.setText(title)
@@ -128,5 +136,18 @@ class NavigationRail(QScrollArea):
             self._style_button(button)
         self._refresh_icons()
         self._layout.invalidate()
+        if changed and self.isVisible():
+            self.setFixedWidth(start)
+            self.width_animation.setStartValue(start)
+            self.width_animation.setEndValue(self.sizeHint().width())
+            self.width_animation.start()
+        else:
+            self.finish_transition()
         self.updateGeometry()
         self.expanded_changed.emit(expanded)
+
+    def finish_transition(self) -> None:
+        self.width_animation.stop()
+        self.setMinimumWidth(0)
+        self.setMaximumWidth(16777215)
+        self.updateGeometry()

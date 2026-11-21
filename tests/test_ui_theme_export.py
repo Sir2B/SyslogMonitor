@@ -85,7 +85,7 @@ def test_navigation_icons_use_theme_and_selected_foreground(qapp, color):
     palette.setColor(QPalette.WindowText, QColor(color))
     palette.setColor(QPalette.HighlightedText, QColor("#00aaff"))
     for name in ("logs", "analysis", "export", "validation", "settings", "about", "quit",
-                 "start", "stop", "expand", "collapse"):
+                 "start", "stop", "expand", "collapse", "filter", "highlight", "search"):
         icon = navigation_icon(name, palette)
         for state, expected in ((QIcon.Off, color), (QIcon.On, "#00aaff")):
             image = icon.pixmap(24, 24, QIcon.Normal, state).toImage()
@@ -229,6 +229,10 @@ def test_live_theme_switch_updates_existing_windows_and_styled_children(qtbot, t
         for theme in ("dark", "light", "dark", "system"):
             apply_theme(theme)
             QApplication.processEvents()
+            window.panel_buttons["filter"].setChecked(True)
+            window.panel_buttons["highlight"].setChecked(True)
+            qtbot.waitUntil(lambda: all(window.tool_cards[name].width() > 300
+                                       for name in ("filter", "highlight")))
             dark = is_dark()
             widgets = (
                 window.filter_bar, window.filters_scroll.viewport(),
@@ -244,6 +248,7 @@ def test_live_theme_switch_updates_existing_windows_and_styled_children(qtbot, t
             if dark:
                 for widget in (window.filters_scroll.viewport(), window.highlights_scroll.viewport()):
                     image = widget.grab().toImage()
+                    assert widget.isVisible() and widget.width() > 100
                     assert image.pixelColor(image.width() - 3, image.height() - 3).lightness() < 60
                 assert window.table.horizontalHeader().grab().toImage().pixelColor(5, 5).lightness() < 70
                 scroll = window.table.verticalScrollBar()

@@ -55,8 +55,8 @@ def store(tmp_path: Path):
 
 
 @pytest.fixture
-def window(qtbot, tmp_path):
-    from PySide6.QtCore import QSettings
+def window(qtbot, tmp_path, request):
+    from PySide6.QtCore import QAbstractAnimation, QSettings
 
     from syslog_monitor.config import Settings
     from syslog_monitor.service import CaptureService
@@ -72,6 +72,13 @@ def window(qtbot, tmp_path):
                      tray_enabled=False, timings=FAST, firewall_checker=isolated_firewall_checker)
     qtbot.addWidget(win)
     win.show()
+    if getattr(request, "param", None) != "compact":
+        for button in win.panel_buttons.values():
+            button.setChecked(True)
+        qtbot.waitUntil(lambda: all(card.panel.maximumHeight() == 16777215
+                                   and card.width_animation.state() == QAbstractAnimation.Stopped
+                                   for card in win.tool_cards.values()))
+        qtbot.wait(30)
     yield win
     win.shutdown()
     service.shutdown()

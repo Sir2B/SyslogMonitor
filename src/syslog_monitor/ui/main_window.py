@@ -10,7 +10,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from PySide6.QtCore import QDateTime, QEvent, QSettings, Qt, QTimer, QUrl, Slot
-from PySide6.QtGui import QAction, QCloseEvent, QDesktopServices, QKeySequence
+from PySide6.QtGui import QAction, QCloseEvent, QColor, QDesktopServices, QKeySequence, QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDateTimeEdit, QGroupBox, QFrame, QHBoxLayout, QHeaderView, QLabel, QMainWindow,
     QLineEdit, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSplitter,
@@ -23,17 +23,19 @@ from syslog_monitor.config import Settings, save_settings
 from syslog_monitor.events import SEVERITY_CLASS_LABELS, SeverityClass, severity_class
 from syslog_monitor.firewall import FirewallCheck, Level, check_firewalls, current_programs, remedy
 from syslog_monitor.i18n import language, tr
-from syslog_monitor.matching import MatchOptions
+from syslog_monitor.matching import MatchOptions, match_error
 from syslog_monitor.mcp_server import McpService, client_config
 from syslog_monitor.query import (
     DEFAULT_HIGHLIGHT, TEXT_MODE_SUBSTRING, Cursor, EventFilter, HighlightBatch, Histogram,
-    HighlightRule, QueryRunner,
+    HighlightRule, QueryRunner, fts_query,
 )
 from syslog_monitor.service import CaptureService
 from syslog_monitor.stats import RateTracker, StatsSnapshot
 from syslog_monitor.ui import status_text
 from syslog_monitor.ui.event_model import EventTableModel
 from syslog_monitor.ui.event_table import EventTable
+from syslog_monitor.ui.icons import navigation_icon
+from syslog_monitor.ui.collapsible_panel import ExpandableTool
 from syslog_monitor.ui.about_dialog import AboutDialog
 from syslog_monitor.ui.analysis_page import AnalysisPage
 from syslog_monitor.ui.diagnostics_dialog import DiagnosticsDialog
@@ -263,11 +265,6 @@ class MainWindow(QMainWindow):
                        self.search_previous, self.search_next, self.search_result):
             search_fields_layout.addWidget(widget)
         search_fields_layout.setStretch(0, 3)
-        self.search_section = self._section(
-            "search", tr("Search"), SECTION_COLORS["search"],
-            tr("Jumps between matching messages; nothing is hidden or colored."), search_fields)
-        search_row = QHBoxLayout()
-        search_row.addWidget(self.search_section, 1)
         focus_search = QAction(self, shortcut=QKeySequence.Find)
         focus_search.triggered.connect(self.focus_search)
         self.addAction(focus_search)
@@ -393,46 +390,64 @@ class MainWindow(QMainWindow):
         self.splitter.setSizes([600, 240])
         self.inspector_action = QAction(tr("Message inspector"), self, checkable=True, checked=True)
         self.inspector_action.toggled.connect(self.inspector.setVisible)
-        search_row.addWidget(self._inspector_button())
 
         self.filters_scroll = QScrollArea(widgetResizable=True)
         self.highlights_scroll = QScrollArea(widgetResizable=True)
         self.filter_bar.layout().setAlignment(Qt.AlignTop)
         self.rules_splitter = QSplitter(Qt.Horizontal)
-        self.rules_splitter.setHandleWidth(17)
-        self.rules_splitter.setStyleSheet(
-            "QSplitter::handle:horizontal { background: palette(mid); "
-            "border-left: 8px solid palette(window); border-right: 8px solid palette(window); }"
-        )
+        self.rules_splitter.setHandleWidth(6)
+        self.rules_splitter.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self._rules_height_timer = QTimer(self, singleShot=True)
         self._rules_height_timer.timeout.connect(self._update_rules_height)
-        self.filter_section = self._section(
-            "filter", tr("Filter"), SECTION_COLORS["filter"],
-            tr("Hides every message that does not match; counts and minimap follow the filter."),
-            self.filters_scroll)
-        self.highlight_section = self._section(
-            "highlight", tr("Highlights"), SECTION_COLORS["highlight"],
-            tr("Colors matching messages; all messages stay visible."), self.highlights_scroll)
-        for scroll, panel, section in ((self.filters_scroll, self.filter_bar, self.filter_section),
-                                       (self.highlights_scroll, self.highlights, self.highlight_section)):
+        for name, scroll, panel in (("filter", self.filters_scroll, self.filter_bar),
+                                    ("highlight", self.highlights_scroll, self.highlights)):
             scroll.setFrameShape(QScrollArea.NoFrame)
             scroll.setWidget(panel)
-            scroll.setMinimumWidth(200)
-            panel.editor_opened.connect(lambda area=scroll: area.verticalScrollBar().setValue(0))
+            panel.editor_opened.connect(lambda key=name: self._open_tool(key))
             panel.installEventFilter(self)
             scroll.viewport().installEventFilter(self)
-            self.rules_splitter.addWidget(section)
-        for index in (0, 1):
-            self.rules_splitter.setCollapsible(index, False)
-            self.rules_splitter.setStretchFactor(index, 1)
-        self.rules_splitter.setSizes([750, 550])
-        self._rules_height_timer.start(0)
+        tools_row = QHBoxLayout()
+        self.panel_buttons: dict[str, QToolButton] = {}
+        self.tool_cards: dict[str, ExpandableTool] = {}
+        for name, title in (("filter", tr("Filter")), ("highlight", tr("Highlights")),
+                            ("search", tr("Search"))):
+            button = QToolButton(checkable=True)
+            button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+            button.setProperty("panel_icon", name)
+            button.installEventFilter(self)
+            button.setToolTip(title)
+            button.setAccessibleName(title)
+            button.setStyleSheet(f"QToolButton {{ color: {SECTION_COLORS[name]}; }}")
+            button.toggled.connect(self._update_panel_visibility)
+            button.clicked.connect(lambda checked, key=name: self._open_tool(key) if checked else None)
+            self.panel_buttons[name] = button
+            self._color_panel_icon(button, name)
+            content = {"filter": self.filters_scroll, "highlight": self.highlights_scroll,
+                       "search": search_fields}[name]
+            card = ExpandableTool(button, content, SECTION_COLORS[name])
+            self.tool_cards[name] = card
+            self.rules_splitter.addWidget(card)
+            self.rules_splitter.setCollapsible(self.rules_splitter.count() - 1, False)
+        self.filter_section = self.tool_cards["filter"]
+        self.highlight_section = self.tool_cards["highlight"]
+        self.search_section = self.tool_cards["search"]
+        self.tools_group = QWidget()
+        group_layout = QHBoxLayout(self.tools_group)
+        group_layout.setContentsMargins(0, 0, 0, 0)
+        group_layout.addWidget(self.rules_splitter, 1, Qt.AlignLeft | Qt.AlignTop)
+        self.tools_group.installEventFilter(self)
+        tools_row.addWidget(self.tools_group, 1)
+        self._tools_inspector_button = self._inspector_button()
+        tools_row.addWidget(self._tools_inspector_button, 0, Qt.AlignTop)
+        self.filter_bar.changed.connect(self._update_panel_counts)
+        self.highlights.changed.connect(self._update_panel_counts)
+        self._update_panel_counts()
+        self._update_panel_visibility()
 
         central = QWidget()
         layout = QVBoxLayout(central)
         layout.setSpacing(4)
-        layout.addWidget(self.rules_splitter)
-        layout.addLayout(search_row)
+        layout.addLayout(tools_row)
         layout.addWidget(minimap_section)
         layout.addWidget(self.splitter, 1)
         self.log_page = central
@@ -511,6 +526,11 @@ class MainWindow(QMainWindow):
         self.zoom_reset_action.triggered.connect(lambda: self.zoom_controller.set_zoom(1.0))
 
     def _zoom_changed(self, factor: float) -> None:
+        for card in self.tool_cards.values():
+            card.panel.finish_transition()
+            card.finish_transition()
+        self.sidebar.finish_transition()
+        self._rules_height_timer.start(0)
         self._ui_state.setValue("zoom", factor)
         self._ui_state.sync()
         self._update_status()
@@ -519,7 +539,51 @@ class MainWindow(QMainWindow):
 
     def focus_search(self) -> None:
         self.show_page("logs")
+        self._open_tool("search")
         self.search_text.setFocus()
+
+    def _open_tool(self, name: str) -> None:
+        for key, button in self.panel_buttons.items():
+            button.blockSignals(True)
+            button.setChecked(key == name)
+            button.blockSignals(False)
+        self._update_panel_visibility()
+
+    def _update_panel_visibility(self) -> None:
+        if getattr(self, "_ui_stopped", False):
+            return
+        self._update_rules_height()
+        expanded = sum(button.isChecked() for button in self.panel_buttons.values())
+        parent = self.rules_splitter.parentWidget()
+        available = parent.width() if parent is not None else self.rules_splitter.width()
+        available -= 2 * self.rules_splitter.handleWidth()
+        available -= sum(card.collapsed_width() for name, card in self.tool_cards.items()
+                         if not self.panel_buttons[name].isChecked())
+        for index, (name, card) in enumerate(self.tool_cards.items()):
+            checked = self.panel_buttons[name].isChecked()
+            self.rules_splitter.setStretchFactor(index, 1 if checked else 0)
+            card.animate_to(checked, max(card.collapsed_width(), available // max(1, expanded)))
+        self._rules_height_timer.start(0)
+
+    def _color_panel_icon(self, button: QToolButton, name: str) -> None:
+        palette = QPalette(button.palette())
+        color = QColor(SECTION_COLORS[name])
+        palette.setColor(QPalette.WindowText, color)
+        palette.setColor(QPalette.HighlightedText, color)
+        button.setIcon(navigation_icon(name, palette))
+
+    def _update_panel_counts(self) -> None:
+        f = self.filter_bar.current_filter()
+        count = sum(
+            rule.enabled and bool(rule.value.strip()) and
+            (match_error(rule.value, rule.options) is None if rule.uses_options
+             else fts_query(rule.value) is not None)
+            for rule in f.rules)
+        count += len(f.quick) + (f.facility is not None) + (f.severities is not None)
+        for name, total in (("filter", count), ("highlight", len(self.highlights.active_rules()))):
+            self.panel_buttons[name].setText(str(total) if total else "")
+            if not self.tool_cards[name].panel.expanded:
+                self.tool_cards[name].finish_transition()
 
     def _inspector_button(self) -> QToolButton:
         button = QToolButton()
@@ -560,6 +624,13 @@ class MainWindow(QMainWindow):
         return RANGE_PRESETS[index][1] if index < len(RANGE_PRESETS) else None
 
     def eventFilter(self, watched, event) -> bool:
+        if getattr(self, "_ui_stopped", False):
+            return super().eventFilter(watched, event)
+        if event.type() == QEvent.Resize and watched is getattr(self, "tools_group", None):
+            self._update_panel_visibility()
+        if event.type() == QEvent.PaletteChange and isinstance(watched, QToolButton):
+            if name := watched.property("panel_icon"):
+                self._color_panel_icon(watched, name)
         if event.type() in (QEvent.Resize, QEvent.LayoutRequest):
             self._rules_height_timer.start(0)
         return super().eventFilter(watched, event)
@@ -596,7 +667,6 @@ class MainWindow(QMainWindow):
                 required += panel.layout().spacing() + panel._editors.sizeHint().height()
             return required
 
-        required_heights = []
         for scroll, panel in panels:
             # Derive the width from the scroll area itself, not the viewport: the viewport shrinks
             # while the scrollbar is visible, which would feed back into the wrapping and make the
@@ -606,11 +676,8 @@ class MainWindow(QMainWindow):
             if required > max_height:
                 required = required_height(panel, width - scroll.verticalScrollBar().sizeHint().width())
             panel.setMinimumHeight(required)
-            required_heights.append(required)
-        frame = self.filter_section.layout().contentsMargins()
-        height = min(max(required_heights), max_height) + frame.top() + frame.bottom() + 2
-        if self.rules_splitter.height() != height:
-            self.rules_splitter.setFixedHeight(height)
+            scroll.setFixedHeight(min(required, max_height))
+        self.rules_splitter.updateGeometry()
 
     def custom_bounds(self) -> Bounds | None:
         """From/To bounds of the custom range; To includes the whole displayed second."""
@@ -1346,6 +1413,12 @@ class MainWindow(QMainWindow):
 
     def shutdown(self) -> None:
         """Stop timers and the query thread; the capture service is closed by the caller."""
+        self._ui_stopped = True
+        self._rules_height_timer.stop()
+        for card in self.tool_cards.values():
+            card.width_animation.stop()
+            card.panel.animation.stop()
+        self.sidebar.width_animation.stop()
         self.update_checker.shutdown()
         if self._analysis_page is not None:
             self._analysis_page.shutdown()
@@ -1376,7 +1449,6 @@ class MainWindow(QMainWindow):
         s.setValue("statistics_mode", self.inspector.mode)
         s.setValue("statistics_similarity", self.inspector.similarity)
         s.setValue("search_options", json.dumps(asdict(self.search_options.options())))
-        s.setValue("rules_splitter", self.rules_splitter.saveState())
         s.setValue("columns", self.table.horizontalHeader().saveState())
         s.setValue("visible_columns", json.dumps([
             not self.table.isColumnHidden(index) for index in range(self.model.columnCount())]))
@@ -1418,7 +1490,6 @@ class MainWindow(QMainWindow):
         self.model.set_highlight_rules(self.highlights.rules())
         for key, restore in (("geometry", self.restoreGeometry), ("window_state", self.restoreState),
                              ("bottom_inspector_splitter", self.splitter.restoreState),
-                             ("rules_splitter", self.rules_splitter.restoreState),
                              ("columns", self.table.horizontalHeader().restoreState)):
             value = s.value(key)
             if value is not None:
@@ -1462,6 +1533,7 @@ class MainWindow(QMainWindow):
             self._update_mode_label()
         try:
             self.filter_bar.restore_state(json.loads(s.value("filters", "{}")))
+            self._update_panel_counts()
         except (TypeError, ValueError):
             log.warning("Could not read stored filters; using defaults")
         try:

@@ -35,6 +35,10 @@ def navigation_icon(name: str, palette: QPalette) -> QIcon:
         "expand": (((8, 5), (15, 12), (8, 19)),),
         "collapse": (((16, 5), (9, 12), (16, 19)),),
         "settings": (),
+        "filter": (((3, 4), (21, 4), (14, 12), (14, 20), (10, 18), (10, 12), (3, 4)),),
+        "highlight": (((7, 15), (16, 3), (21, 7), (12, 19), (7, 15)),
+                      ((7, 15), (4, 20), (10, 20))),
+        "search": (((15, 15), (21, 21)),),
     }
     strokes = paths[name]
     icon = QIcon()
@@ -58,6 +62,8 @@ def navigation_icon(name: str, palette: QPalette) -> QIcon:
                 painter.drawPath(path)
             if name == "about":
                 painter.drawEllipse(2, 2, 20, 20)
+            elif name == "search":
+                painter.drawEllipse(3, 3, 13, 13)
             elif name == "quit":
                 painter.drawArc(3, 3, 18, 18, 135 * 16, 270 * 16)
             elif name == "settings":

@@ -422,7 +422,7 @@ shown. Click **✓** to close the editor and restore the list.
 Disabled filter and highlight rules have dashed outlines. The **×** on each
 highlight or filter chip removes that rule. Use the panel's **▲ / ▼**
 controls to step to newer or older messages matching the selected rule. Drag the divider
-to adjust the width of the two panels. Highlights never hide messages. Text color is
+to adjust the width of the open fields. Highlights never hide messages. Text color is
 chosen for contrast with the background.
 
 Use **↑ / ↓** to change priority: **the highest-priority matching enabled rule wins**.
@@ -452,8 +452,17 @@ Click a notification to open the window.
 
 ### Filters, table, and status
 
-The Logs page starts directly with filters on the left, highlights on the right,
-search, and minimap. The filter and highlight panels scroll independently and have
+The Logs page starts with three compact fields in one row: blue filters, purple
+highlights, and green search. Click an icon to smoothly expand its own field
+in width and height, pushing the other icons aside. The other fields collapse;
+the selected icon remains visible and can collapse its field again.
+Opening a rule editor or using Ctrl+F gives that field the available space by
+collapsing the other fields. Field widths adapt to the available space rather
+than restoring the old filter/highlight divider position. Filter and highlight icons show active
+counts. Collapsing a panel does not disable its rules. Ctrl+F opens search.
+The left sidebar also animates when expanded or collapsed. A second click can
+reverse an ongoing transition.
+The filter and highlight panels scroll independently and have
 limited height so adding rules does not expand the header. The table below uses the
 full width. The minimap header includes the time range, “Clear view,” reset zoom,
 displayed range, and severity legend.

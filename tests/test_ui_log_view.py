@@ -18,7 +18,9 @@ def test_newer_banner_row_replaces_sidebar_scroll_controls(qtbot, window):
     from PySide6.QtWidgets import QToolBar
 
     assert not window.findChildren(QToolBar)
-    assert window.log_page.layout().itemAt(0).widget() is window.rules_splitter
+    tools = window.log_page.layout().itemAt(0).layout()
+    assert tools.itemAt(0).widget() is window.tools_group
+    assert window.rules_splitter.widget(0) is window.filter_section
     banner = window.newer_banner
     assert window._live and banner.isHidden()
     send(window, "<14>first", "<14>second")
