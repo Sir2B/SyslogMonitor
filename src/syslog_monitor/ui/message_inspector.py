@@ -1,4 +1,4 @@
-"""Compact bottom panel for message details and frequency."""
+"""Compact panel for message details and frequency."""
 
 from __future__ import annotations
 
@@ -6,9 +6,9 @@ import re
 from html import escape
 
 from PySide6.QtCore import QEvent, QPoint, QRectF, Qt, Signal
-from PySide6.QtGui import QFont, QFontDatabase, QMouseEvent, QPainter, QPaintEvent, QPalette, QPen
+from PySide6.QtGui import QFont, QFontDatabase, QMouseEvent, QPainter, QPaintEvent, QPalette, QPen, QTextOption
 from PySide6.QtWidgets import (
-    QApplication, QButtonGroup, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QSizePolicy, QSlider,
+    QApplication, QBoxLayout, QButtonGroup, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QSizePolicy, QSlider,
     QTextBrowser, QToolButton, QToolTip, QVBoxLayout, QWidget,
 )
 
@@ -144,7 +144,11 @@ class MessageInspector(QWidget):
         left_layout.setContentsMargins(0, 0, 0, 0)
         self.details = QTextBrowser()
         self.details.setOpenLinks(False)
+        self.details.setWordWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)
         self.details.setPlaceholderText(tr("Select a message to view its details and raw data."))
+        self._event: SyslogEvent | None = None
+        self._detail_columns = 0
+        self.details.viewport().installEventFilter(self)
         left_layout.addWidget(self.details, 1)
         self.toggle = QToolButton(checkable=True)
         self.toggle.setText(tr("Raw data"))
@@ -158,13 +162,23 @@ class MessageInspector(QWidget):
         layout.addWidget(left, 3)
         layout.addWidget(self._build_statistics(), 2)
 
+    def set_side_layout(self, side: bool) -> None:
+        self.layout().setDirection(QBoxLayout.TopToBottom if side else QBoxLayout.LeftToRight)
+        self.modes_layout.setDirection(QBoxLayout.TopToBottom if side else QBoxLayout.LeftToRight)
+
+    def eventFilter(self, watched, event) -> bool:
+        if watched is self.details.viewport() and event.type() == QEvent.Resize and self._event is not None:
+            if self._detail_column_count() != self._detail_columns:
+                self._render_event()
+        return super().eventFilter(watched, event)
+
     def _build_statistics(self) -> QWidget:
         self.statistics = QWidget()
         self.statistics.setAccessibleName(tr("Message statistics"))
         column = QVBoxLayout(self.statistics)
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(4)
-        modes = QHBoxLayout()
+        modes = self.modes_layout = QHBoxLayout()
         modes.setSpacing(0)
         self.mode_group = QButtonGroup(self)
         self.mode_buttons: dict[str, QToolButton] = {}
@@ -394,41 +408,62 @@ class MessageInspector(QWidget):
         self.toggle.setArrowType(Qt.DownArrow if expanded else Qt.RightArrow)
 
     def clear(self) -> None:
-        self.raw.clear()
-        self.details.clear()
+        self.clear_details()
         self.clear_statistics()
 
+    def clear_details(self, message: str = "") -> None:
+        self._event = None
+        self._detail_columns = 0
+        self.raw.clear()
+        self.details.setPlainText(message)
+
     def show_event(self, event: SyslogEvent) -> None:
+        if self._event == event:
+            return
+        self._event = event
+        self._render_event()
+        self.raw.setPlainText(event.raw.decode("utf-8", errors="backslashreplace"))
+
+    def _detail_column_count(self) -> int:
+        width = self.details.viewport().width()
+        return 3 if width >= 840 else 2 if width >= 360 else 1
+
+    def _render_event(self) -> None:
+        event = self._event
+        if event is None:
+            return
+        self._detail_columns = self._detail_column_count()
+        scroll = self.details.verticalScrollBar().value()
+
         def value(text) -> str:
-            return escape(str(text if text is not None else "–"))
+            return escape(str(text if text is not None else "–")).replace("\n", "<br>")
 
         reported = event.reported_time_text or "–"
         if event.reported_time_utc is not None:
             reported += f" → {format_ts(event.reported_time_utc)} ({tr('local')})"
         notes = ", ".join(tr(ISSUE_LABELS.get(issue, issue)) for issue in event.issues) or tr("none")
-        # Related values are stacked in columns: sender, application, times.
-        rows = [
-            ((tr("Source"), f"{event.source_ip}:{event.source_port}"),
-             (tr("Application"), event.app_name),
-             (tr("Received"), format_ts(event.received_at))),
-            ((tr("Reported host"), event.hostname),
-             ("PID / MsgID", f"{event.procid or '–'} / {event.msgid or '–'}"),
-             (tr("Sender time"), reported)),
-            ((tr("Severity"), f"{tr(severity_name(event.severity))} ({event.severity if event.severity is not None else '–'})"),
-             (tr("Facility"), f"{facility_name(event.facility)} ({event.facility if event.facility is not None else '–'})"),
-             (tr("Format"), event.format)),
+        fields = [
+            (tr("Source"), f"{event.source_ip}:{event.source_port}"),
+            (tr("Severity"), f"{tr(severity_name(event.severity))} ({event.severity if event.severity is not None else '–'})"),
+            (tr("Received"), format_ts(event.received_at)),
+            (tr("Raw data"), tr("{count} bytes", count=len(event.raw))),
+            (tr("Application"), event.app_name),
+            (tr("Reported host"), event.hostname),
+            (tr("Facility"), f"{facility_name(event.facility)} ({event.facility if event.facility is not None else '–'})"),
+            (tr("Format"), event.format),
+            ("PID / MsgID", f"{event.procid or '–'} / {event.msgid or '–'}"),
+            (tr("Sender time"), reported),
         ]
-        spacer = "<td width='18'></td>"
-        table = "".join("<tr>" + spacer.join(
-            f"<td><b>{value(label)}</b>&nbsp;&nbsp;</td><td>{value(text)}</td>" for label, text in row)
-            + "</tr>" for row in rows)
+        table = "".join(
+            "<tr>" + "".join(f"<td width='{100 // self._detail_columns}%'><b>{value(label)}:</b> {value(text)}</td>"
+                              for label, text in fields[i:i + self._detail_columns]) + "</tr>"
+            for i in range(0, len(fields), self._detail_columns))
         extra = f"<p><b>{tr('Structured Data')}:</b> {value(event.structured_data)}</p>" if event.structured_data else ""
         self.details.setHtml(
             "<style>p { margin-top: 3px; margin-bottom: 3px; }</style>"
-            f"<table cellspacing='0' cellpadding='1'>{table}</table>"
-            f"<p><b>{tr('Parser notes')}:</b> {value(notes)}</p>"
-            f"<p><b>{tr('Message')}:</b><br>{value(event.message).replace(chr(10), '<br>')}</p>"
+            f"<table width='100%' cellspacing='0' cellpadding='1'>{table}</table>"
             + extra +
-            f"<small>{escape(tr('Raw data ({count} bytes)', count=len(event.raw)))}</small>")
-        self.raw.setPlainText(event.raw.decode("utf-8", errors="backslashreplace"))
+            f"<p><b>{tr('Parser notes')}:</b> {value(notes)}</p>"
+            f"<p><b>{tr('Message')}:</b><br>{value(event.message)}</p>")
+        self.details.verticalScrollBar().setValue(scroll)
 

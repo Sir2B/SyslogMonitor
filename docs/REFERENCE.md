@@ -333,7 +333,7 @@ or the CI runner's temporary directory.
 | **Language** | On first launch, the application detects German from the system locale and otherwise defaults to English. Choose English or German in **Settings > Language** to override it; changes take effect after restarting. |
 | **About** | Open **About** in the sidebar for the app version, runtime details, license, and project links. |
 | **Minimap** | Stacked bars per time bucket (red = errors, orange = warnings, etc.) with a red error strip above. The gray band marks the time span of the currently visible table rows and follows scrolling and resizing. With sparse data, the range is automatically narrowed and padded around existing messages. The displayed range appears in the header. **Click** to jump to a time. **Drag** to zoom to a selected range; “Reset zoom” restores automatic scaling. Tooltips show counts and milliseconds. |
-| **Details / statistics** | The bottom panel groups metadata into compact label/value columns beside the statistics (mode selector, rates, regex and time graph). The message is shown below the metadata; **Raw data** expands the original packet. Drag the divider to adjust the height, or toggle **Message inspector** beside Search to hide it. |
+| **Details / statistics** | The inspector groups metadata into compact, width-adaptive columns alongside the statistics (mode selector, rates, regex and time graph). Packet size and structured data appear above the message; **Raw data** expands the original packet. The layout icon beside Search shows or hides the inspector and places it below or to the right of the table. On the right, details and statistics are stacked; drag the divider to resize the inspector. The layout and its divider positions are saved. |
 | **F5** | Opens Logs, clears minimap zoom, reloads and goes to the latest messages matching the active filters and time range. Autoscroll stays unchanged. |
 | **Close button** | Minimizes the window to the tray; receiving continues. **Quit** in the sidebar (or Ctrl+Q) opens a page with separate minimize and quit actions. The tray menu can still quit directly. Without a tray, the minimize action minimizes to the taskbar. |
 
@@ -815,7 +815,7 @@ src/syslog_monitor/
     main_window.py          Layout, navigation, filters, time range and orchestration
     log_view.py             Table loading, paging, autoscroll and newer-message counts
     inspector_controller.py Selected-message details and periodic statistics queries
-    message_inspector.py    Bottom detail/statistics widgets and graph
+    message_inspector.py    Detail/statistics widgets and graph
     status_text.py          Status-bar text formatting
 ```
 

@@ -85,7 +85,7 @@ def test_navigation_icons_use_theme_and_selected_foreground(qapp, color):
     palette.setColor(QPalette.WindowText, QColor(color))
     palette.setColor(QPalette.HighlightedText, QColor("#00aaff"))
     for name in ("logs", "analysis", "export", "validation", "settings", "about", "quit",
-                 "start", "stop", "expand", "collapse", "filter", "highlight", "search"):
+                 "start", "stop", "expand", "collapse", "filter", "highlight", "search", "layout"):
         icon = navigation_icon(name, palette)
         for state, expected in ((QIcon.Off, color), (QIcon.On, "#00aaff")):
             image = icon.pixmap(24, 24, QIcon.Normal, state).toImage()

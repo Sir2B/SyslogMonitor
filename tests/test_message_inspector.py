@@ -141,3 +141,43 @@ def test_inspector_keeps_raw_data_separate(qtbot):
     inspector.toggle.setChecked(True)
     inspector.show_event(make_event(message="raw content"))
     assert inspector.raw.toPlainText() == "raw content"
+
+
+def test_details_show_packet_metadata_before_message_and_adapt_to_width(qtbot):
+    inspector = MessageInspector()
+    qtbot.addWidget(inspector)
+    inspector.resize(1800, 600)
+    inspector.show()
+    event = make_event(message="message <script>\n" + "long " * 300)
+    event.raw = b"abc\xff"
+    event.structured_data = '[meta@1 key="<tag>"]'
+    event.hostname = "host-" + "x" * 200
+    event.issues = ("bad_structured_data",)
+    inspector.show_event(event)
+    text = inspector.details.toPlainText()
+    assert text.index("Raw data: 4 bytes") < text.index("Message:")
+    assert text.index('Structured Data: [meta@1 key="<tag>"]') < text.index("Message:")
+    assert "Malformed structured data" in text
+    assert "message <script>\n" in text
+    assert inspector.raw.toPlainText() == r"abc\xff"
+    qtbot.waitUntil(lambda: inspector._detail_columns == 3)
+
+    inspector.set_side_layout(True)
+    qtbot.waitUntil(lambda: inspector.minimumSizeHint().width() < 450)
+    inspector.resize(450, 700)
+    qtbot.waitUntil(lambda: inspector._detail_columns == 2)
+    assert inspector.details.horizontalScrollBar().maximum() == 0
+    assert 'Structured Data: [meta@1 key="<tag>"]' in inspector.details.toPlainText()
+    qtbot.waitUntil(lambda: inspector.details.verticalScrollBar().maximum() > 0)
+    bar = inspector.details.verticalScrollBar()
+    bar.setValue(bar.maximum())
+    position = bar.value()
+    inspector.show_event(replace(event))
+    assert bar.value() == position
+    inspector.resize(300, 700)
+    qtbot.waitUntil(lambda: inspector._detail_columns == 1)
+    inspector.clear_details("Message no longer exists")
+    inspector.resize(800, 700)
+    qtbot.wait(50)
+    assert inspector.details.toPlainText() == "Message no longer exists"
+    assert inspector.raw.toPlainText() == ""

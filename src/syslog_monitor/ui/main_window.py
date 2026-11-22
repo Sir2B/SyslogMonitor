@@ -392,8 +392,10 @@ class MainWindow(QMainWindow):
         self.splitter.setStretchFactor(0, 4)
         self.splitter.setStretchFactor(1, 1)
         self.splitter.setSizes([600, 240])
+        self._inspector_position = "bottom"
+        self._inspector_splitters = {}
         self.inspector_action = QAction(tr("Message inspector"), self, checkable=True, checked=True)
-        self.inspector_action.toggled.connect(self.inspector.setVisible)
+        self.inspector_action.toggled.connect(self._set_inspector_visible)
 
         self.filters_scroll = QScrollArea(widgetResizable=True)
         self.highlights_scroll = QScrollArea(widgetResizable=True)
@@ -639,8 +641,52 @@ class MainWindow(QMainWindow):
 
     def _inspector_button(self) -> QToolButton:
         button = QToolButton()
-        button.setDefaultAction(self.inspector_action)
+        button.setIcon(navigation_icon("layout", button.palette()))
+        button.setToolTip(tr("Inspector layout"))
+        button.setAccessibleName(tr("Inspector layout"))
+        button.installEventFilter(self)
+        menu = QMenu(button)
+        menu.addAction(self.inspector_action)
+        menu.addSeparator()
+        group = QActionGroup(menu)
+        group.setExclusive(True)
+        self.inspector_position_actions = {}
+        for position, title in (("bottom", tr("Inspector below")), ("right", tr("Inspector on the right"))):
+            action = menu.addAction(title)
+            action.setCheckable(True)
+            action.setChecked(position == self._inspector_position)
+            group.addAction(action)
+            action.triggered.connect(lambda checked=False, choice=position: self._set_inspector_position(choice))
+            self.inspector_position_actions[position] = action
+        button.setMenu(menu)
+        button.setPopupMode(QToolButton.InstantPopup)
         return button
+
+    def _set_inspector_visible(self, visible: bool) -> None:
+        if not visible and not self.inspector.isHidden():
+            self._inspector_splitters[self._inspector_position] = self.splitter.saveState()
+        self.inspector.setVisible(visible)
+
+    def _set_inspector_position(self, position: str, *, restore: bool = False) -> None:
+        if not restore and position == self._inspector_position:
+            return
+        if not restore and not self.inspector.isHidden():
+            self._inspector_splitters[self._inspector_position] = self.splitter.saveState()
+        self._inspector_position = position
+        side = position == "right"
+        self.splitter.setOrientation(Qt.Horizontal if side else Qt.Vertical)
+        self.inspector.set_side_layout(side)
+        self.inspector_position_actions[position].setChecked(True)
+        state = self._inspector_splitters.get(position)
+        if state is not None:
+            if not self.splitter.restoreState(state):
+                log.warning("Could not restore inspector splitter for %s", position)
+                self.statusBar().showMessage(tr("Could not restore inspector layout"), 10000)
+        else:
+            self.splitter.setSizes([700, 420] if side else [600, 240])
+        if not restore:
+            self._ui_state.setValue("inspector_position", position)
+            self._ui_state.sync()
 
     def _show_column_menu(self, position) -> None:
         header = self.table.horizontalHeader()
@@ -719,6 +765,8 @@ class MainWindow(QMainWindow):
         if event.type() == QEvent.PaletteChange and isinstance(watched, QToolButton):
             if name := watched.property("panel_icon"):
                 self._color_panel_icon(watched, name)
+            elif watched is getattr(self, "_tools_inspector_button", None):
+                watched.setIcon(navigation_icon("layout", watched.palette()))
         if event.type() in (QEvent.Resize, QEvent.LayoutRequest):
             self._rules_height_timer.start(0)
         return super().eventFilter(watched, event)
@@ -1533,7 +1581,11 @@ class MainWindow(QMainWindow):
         s = self._ui_state
         s.setValue("geometry", self.saveGeometry())
         s.setValue("window_state", self.saveState())
-        s.setValue("bottom_inspector_splitter", self.splitter.saveState())
+        if not self.inspector.isHidden():
+            self._inspector_splitters[self._inspector_position] = self.splitter.saveState()
+        for position, state in self._inspector_splitters.items():
+            s.setValue(f"{position}_inspector_splitter", state)
+        s.setValue("inspector_position", self._inspector_position)
         s.setValue("inspector_visible", self.inspector_action.isChecked())
         s.setValue("statistics_mode", self.inspector.mode)
         s.setValue("statistics_similarity", self.inspector.similarity)
@@ -1590,11 +1642,18 @@ class MainWindow(QMainWindow):
                                            "popup": legacy_popup}])
         self.model.set_highlight_rules(self.highlights.rules())
         for key, restore in (("geometry", self.restoreGeometry), ("window_state", self.restoreState),
-                             ("bottom_inspector_splitter", self.splitter.restoreState),
                              ("columns", self.table.horizontalHeader().restoreState)):
             value = s.value(key)
             if value is not None:
                 restore(value)
+        self._inspector_splitters = {position: value for position in ("bottom", "right")
+                                     if (value := s.value(f"{position}_inspector_splitter")) is not None}
+        position = s.value("inspector_position", "bottom")
+        if position not in ("bottom", "right"):
+            log.warning("Invalid stored inspector position: %r; using bottom", position)
+            self.statusBar().showMessage(tr("Invalid inspector layout — using bottom"), 10000)
+            position = "bottom"
+        self._set_inspector_position(position, restore=True)
         self.inspector_action.setChecked(str(s.value("inspector_visible", True)).lower() == "true")
         self.inspector.set_mode(str(s.value("statistics_mode", "exact")))
         try:

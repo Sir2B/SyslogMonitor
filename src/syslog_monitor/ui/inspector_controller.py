@@ -115,6 +115,6 @@ class InspectorController(QObject):
 
     def _show_details(self, event: SyslogEvent | None) -> None:
         if event is None:
-            self.inspector.details.setPlainText(tr("Message no longer exists (deleted by retention)."))
+            self.inspector.clear_details(tr("Message no longer exists (deleted by retention)."))
         else:
             self.inspector.show_event(event)

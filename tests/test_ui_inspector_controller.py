@@ -67,6 +67,78 @@ def test_inspector_visibility_and_bottom_layout_restore(window):
     assert window.splitter.orientation() == Qt.Vertical
 
 
+def test_inspector_layout_menu_and_restore(qtbot, window):
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QBoxLayout
+
+    window.resize(1400, 850)
+    qtbot.waitUntil(lambda: window.width() >= 1400)
+    button = window._tools_inspector_button
+    assert not button.icon().isNull() and button.accessibleName() and button.toolTip()
+    opened = []
+    button.menu().aboutToShow.connect(lambda: opened.append(True))
+    QTimer.singleShot(100, button.menu().close)
+    qtbot.mouseClick(button, Qt.LeftButton)
+    assert opened and window.inspector_position_actions["bottom"].isChecked()
+
+    send(window, "<14>layout test")
+    qtbot.waitUntil(lambda: window.model.rowCount() == 1)
+    window.table.selectRow(0)
+    qtbot.waitUntil(lambda: "layout test" in window.details.toPlainText())
+    window.splitter.setSizes([450, 200])
+    window.inspector_position_actions["right"].trigger()
+    assert window.splitter.orientation() == Qt.Horizontal
+    assert window.inspector.layout().direction() == QBoxLayout.TopToBottom
+    qtbot.waitUntil(lambda: window.inspector.width() < window.table.width())
+    assert window.inspector.modes_layout.direction() == QBoxLayout.TopToBottom
+    assert window.inspector_position_actions["right"].isChecked()
+    assert "layout test" in window.details.toPlainText()
+    assert window._ui_state.value("inspector_position") == "right"
+    window.splitter.setSizes([700, 400])
+    window._save_ui_state()
+    right_state = window._ui_state.value("right_inspector_splitter")
+    bottom_state = window._ui_state.value("bottom_inspector_splitter")
+    assert right_state and bottom_state
+
+    window.inspector_action.trigger()
+    assert window.inspector.isHidden()
+    window.inspector_position_actions["bottom"].trigger()
+    assert window.inspector.isHidden()
+    assert window.splitter.orientation() == Qt.Vertical
+    assert window.inspector.layout().direction() == QBoxLayout.LeftToRight
+    window.inspector_action.trigger()
+    assert not window.inspector.isHidden()
+    window._ui_state.setValue("inspector_position", "right")
+    window._restore_ui_state()
+    assert window.splitter.orientation() == Qt.Horizontal
+    assert window.inspector.layout().direction() == QBoxLayout.TopToBottom
+    assert window._inspector_splitters["right"] == right_state
+    assert window._inspector_splitters["bottom"] == bottom_state
+
+
+def test_inspector_layout_restores_in_new_window(qtbot, window, tmp_path):
+    from PySide6.QtCore import QSettings
+    from syslog_monitor.ui.main_window import MainWindow
+    from ui_test_helpers import FAST, isolated_firewall_checker
+
+    window._set_inspector_position("right")
+    window.inspector_action.setChecked(False)
+    window._save_ui_state()
+    restored = MainWindow(window.service, settings_path=tmp_path / "settings.json",
+                          ui_state=QSettings(str(tmp_path / "ui.ini"), QSettings.IniFormat),
+                          tray_enabled=False, timings=FAST, firewall_checker=isolated_firewall_checker)
+    qtbot.addWidget(restored)
+    restored.show()
+    try:
+        assert restored.splitter.orientation() == Qt.Horizontal
+        assert restored.inspector.isHidden()
+        restored.inspector_action.setChecked(True)
+        assert restored.inspector.isVisible()
+        assert restored.inspector_position_actions["right"].isChecked()
+    finally:
+        restored.shutdown()
+
+
 def test_statistics_refresh_for_paused_view_without_reloading_rows(qtbot, window):
     send(window, "<14>value 1")
     qtbot.waitUntil(lambda: window.model.rowCount() == 1)
