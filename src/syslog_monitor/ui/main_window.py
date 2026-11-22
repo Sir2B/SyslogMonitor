@@ -9,7 +9,7 @@ import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from PySide6.QtCore import QDateTime, QEvent, QSettings, QSize, Qt, QTimer, QUrl, Slot
+from PySide6.QtCore import QDateTime, QEvent, QItemSelectionModel, QSettings, QSize, Qt, QTimer, QUrl, Slot
 from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QColor, QDesktopServices, QKeySequence, QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDateTimeEdit, QGroupBox, QFrame, QHBoxLayout, QHeaderView, QLabel, QMainWindow,
@@ -35,6 +35,8 @@ from syslog_monitor.ui import status_text
 from syslog_monitor.ui.event_model import TIME_DIFF_COLUMN, EventTableModel, TimeDiffFormat
 from syslog_monitor.ui.event_table import EventTable
 from syslog_monitor.ui.icons import navigation_icon
+from syslog_monitor.ui.window_chrome import TitleBar, enable_native_frame, handle_native_event
+from syslog_monitor.ui.info_button import InfoButton
 from syslog_monitor.ui.collapsible_panel import ExpandableTool
 from syslog_monitor.ui.about_dialog import AboutDialog
 from syslog_monitor.ui.analysis_page import AnalysisPage
@@ -45,6 +47,7 @@ from syslog_monitor.ui.filter_bar import ALL_SEVERITIES, FilterBar
 from syslog_monitor.ui.global_search import GlobalSearchDialog
 from syslog_monitor.ui.firewall_status import Checker, FirewallMonitor
 from syslog_monitor.ui.formatting import format_count, format_ts
+from syslog_monitor.ui.guide import HELP_STORAGE, SETTINGS_ARCHIVE, SETTINGS_BUDGET
 from syslog_monitor.ui.highlight_alerts import MAX_LISTED, HighlightAlerter
 from syslog_monitor.ui.highlight_panel import HighlightPanel
 from syslog_monitor.ui.match_options import MatchOptionsBar
@@ -60,7 +63,7 @@ from syslog_monitor.ui.archive_source import SourceSelector
 from syslog_monitor.ui.settings_dialog import SETTING_SEARCH_TARGETS, SettingsDialog
 from syslog_monitor.ui.tray import TrayController
 from syslog_monitor.ui.update_check import DOWNLOAD_URL, UpdateChecker
-from syslog_monitor.ui.zoom import MAX_ZOOM, MIN_ZOOM, ZoomController
+from syslog_monitor.ui.zoom import MAX_ZOOM, MIN_ZOOM, ZoomController, ZoomIndicator
 
 log = logging.getLogger(__name__)
 
@@ -135,6 +138,9 @@ class MainWindow(QMainWindow):
         self.zoom_controller = ZoomController(app, self)
         self.zoom_controller.zoom_changed.connect(self._zoom_changed)
 
+        self.setWindowFlags(
+            Qt.Window | Qt.FramelessWindowHint | Qt.WindowSystemMenuHint
+            | Qt.WindowMinimizeButtonHint | Qt.WindowMaximizeButtonHint | Qt.WindowCloseButtonHint)
         self.setWindowTitle(APP_DISPLAY_NAME)
         self.setWindowIcon(app_icon())
         self.queries = QueryClient(service.db_path, self)
@@ -312,14 +318,26 @@ class MainWindow(QMainWindow):
         time_controls.addWidget(self.minimap_range_label, 1)
         minimap_layout.addLayout(time_controls)
         minimap_layout.addWidget(self.minimap)
-        self.legend = QLabel()
-        self.legend.setTextFormat(Qt.RichText)
-        self.legend.setTextInteractionFlags(Qt.LinksAccessibleByMouse | Qt.LinksAccessibleByKeyboard)
-        self.legend.linkActivated.connect(self._filter_severity)
-        self.legend.setToolTip(
+        self.legend = QWidget()
+        legend_layout = QHBoxLayout(self.legend)
+        legend_layout.setContentsMargins(0, 0, 0, 0)
+        legend_layout.setSpacing(3)
+        legend_tip = (
             tr("Click: show only this severity group; click again: show all.\n"
                "Ctrl+click: add/remove groups. All: reset the severity filter.\n"
                "Counts apply to the active filters."))
+        self.legend_buttons: dict[str, QToolButton] = {}
+        for key in ("all", *(str(int(cls)) for cls in SeverityClass)):
+            button = QToolButton()
+            button.setCursor(Qt.PointingHandCursor)
+            button.setToolTip(legend_tip)
+            button.clicked.connect(lambda checked=False, value=key: self._filter_severity(value))
+            legend_layout.addWidget(button)
+            self.legend_buttons[key] = button
+        self.legend_highlights = QLabel()
+        self.legend_highlights.setTextFormat(Qt.RichText)
+        self.legend_highlights.hide()
+        legend_layout.addWidget(self.legend_highlights)
         time_controls.addWidget(self.legend)
 
         self.model = EventTableModel(MAX_ROWS, self)
@@ -359,7 +377,8 @@ class MainWindow(QMainWindow):
         separator = QAction(self.table)
         separator.setSeparator(True)
         self.table.addActions([self.copy_action, self.select_all_action, separator, *self.quick_actions.values()])
-        self.table.setContextMenuPolicy(Qt.ActionsContextMenu)
+        self.table.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.table.customContextMenuRequested.connect(self._show_message_menu)
         self.table.setVerticalScrollMode(QAbstractItemView.ScrollPerItem)
         self.table.setWordWrap(False)
         self.table.verticalHeader().setVisible(False)
@@ -401,6 +420,9 @@ class MainWindow(QMainWindow):
         self._inspector_splitters = {}
         self.inspector_action = QAction(tr("Message inspector"), self, checkable=True, checked=True)
         self.inspector_action.toggled.connect(self._set_inspector_visible)
+        self.show_inspector_action = QAction(tr("Show message inspector"), self.table, enabled=False)
+        self.show_inspector_action.triggered.connect(lambda: self.inspector_action.setChecked(True))
+        self.table.addAction(self.show_inspector_action)
 
         self.filters_scroll = QScrollArea(widgetResizable=True)
         self.highlights_scroll = QScrollArea(widgetResizable=True)
@@ -417,7 +439,6 @@ class MainWindow(QMainWindow):
             panel.editor_opened.connect(lambda key=name: self._open_tool(key))
             panel.installEventFilter(self)
             scroll.viewport().installEventFilter(self)
-        tools_row = QHBoxLayout()
         self.panel_buttons: dict[str, QToolButton] = {}
         self.tool_cards: dict[str, ExpandableTool] = {}
         for name, title in (("filter", tr("Filter")), ("highlight", tr("Highlights")),
@@ -445,12 +466,11 @@ class MainWindow(QMainWindow):
         self.search_section = self.tool_cards["search"]
         self.tools_group = QWidget()
         group_layout = QHBoxLayout(self.tools_group)
-        group_layout.setContentsMargins(0, 0, 0, 0)
+        group_layout.setContentsMargins(0, 2, 0, 0)
         group_layout.addWidget(self.rules_splitter, 1, Qt.AlignLeft | Qt.AlignTop)
+        self.tools_group.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         self.tools_group.installEventFilter(self)
-        tools_row.addWidget(self.tools_group, 1)
         self._tools_inspector_button = self._inspector_button()
-        tools_row.addWidget(self._tools_inspector_button, 0, Qt.AlignTop)
         self.filter_bar.changed.connect(self._update_panel_counts)
         self.highlights.changed.connect(self._update_panel_counts)
         self._update_panel_counts()
@@ -459,7 +479,8 @@ class MainWindow(QMainWindow):
         central = QWidget()
         layout = QVBoxLayout(central)
         layout.setSpacing(4)
-        layout.addLayout(tools_row)
+        margins = layout.contentsMargins()
+        layout.setContentsMargins(margins.left(), 2, margins.right(), margins.bottom())
         layout.addWidget(minimap_section)
         layout.addWidget(self.splitter, 1)
         self.log_page = central
@@ -491,32 +512,64 @@ class MainWindow(QMainWindow):
         self.logs_action.setChecked(True)
         self.sidebar.expanded_changed.connect(
             lambda value: self._ui_state.setValue("sidebar_expanded", value))
+        pages_column = QWidget()
+        pages_layout = QVBoxLayout(pages_column)
+        pages_layout.setContentsMargins(0, 0, 0, 0)
+        pages_layout.setSpacing(0)
+        self.title_bar = TitleBar(self)
+        self.title_bar.add_tool(self._tools_inspector_button)
+        self.title_bar.place_leading(self.tools_group)
+        pages_layout.addWidget(self.title_bar)
+        pages_layout.addWidget(self.pages, 1)
         shell = QWidget()
         shell_layout = QHBoxLayout(shell)
         shell_layout.setContentsMargins(0, 0, 0, 0)
         shell_layout.setSpacing(0)
         shell_layout.addWidget(self.sidebar)
-        shell_layout.addWidget(self.pages, 1)
+        shell_layout.addWidget(pages_column, 1)
         self.setCentralWidget(shell)
 
         self.listener_label = QLabel()
         self.firewall_label = QLabel()
         self.firewall_label.setTextInteractionFlags(Qt.LinksAccessibleByMouse | Qt.LinksAccessibleByKeyboard)
-        self.firewall_label.linkActivated.connect(self.show_firewall_details)
         self.counter_label = QLabel()
         self.storage_label = QLabel()
+        self.storage_label.setCursor(Qt.PointingHandCursor)
+        self.storage_label.setFocusPolicy(Qt.StrongFocus)
+        self.storage_label.setAccessibleName(tr("Storage and archive"))
+        self.storage_label.installEventFilter(self)
+        self.storage_info = InfoButton("", self)
+        self.storage_info.hide()
+        self.storage_info.link_activated.connect(self.open_app_link)
         self.mcp_label = QLabel()
         self.mcp_label.setTextInteractionFlags(Qt.LinksAccessibleByMouse | Qt.LinksAccessibleByKeyboard)
-        self.mcp_label.linkActivated.connect(self.show_mcp_details)
         self.update_label = QLabel()
         self.update_label.hide()
         self.update_label.setTextInteractionFlags(Qt.LinksAccessibleByMouse | Qt.LinksAccessibleByKeyboard)
-        self.update_label.linkActivated.connect(self._open_update)
         self.statusBar().addWidget(self.mode_label)
+        self.statusBar().setStyleSheet(
+            "QStatusBar QLabel, QStatusBar QToolButton { border: 1px solid transparent; "
+            "border-radius: 4px; padding: 0px 3px; }"
+            "QStatusBar QLabel:hover, QStatusBar QToolButton:hover { background: palette(midlight); }"
+            "QStatusBar QLabel:focus { border-color: palette(highlight); }")
+        self.zoom_label = ZoomIndicator(self)
+        self.statusBar().addPermanentWidget(self.zoom_label)
         for widget in (self.update_label, self.listener_label, self.firewall_label, self.mcp_label, self.counter_label,
                        self.storage_label):
             widget.setTextFormat(Qt.RichText)
             self.statusBar().addPermanentWidget(widget)
+        self.status_popups: dict[QWidget, InfoButton] = {self.storage_label: self.storage_info}
+        for widget in (self.mode_label, self.listener_label, self.firewall_label, self.mcp_label,
+                       self.counter_label, self.update_label, self.zoom_label):
+            popup = InfoButton("", self)
+            popup.hide()
+            popup.link_activated.connect(self._status_popup_link)
+            self.status_popups[widget] = popup
+            widget.setCursor(Qt.PointingHandCursor)
+            widget.setFocusPolicy(Qt.StrongFocus)
+            widget.installEventFilter(self)
+            if isinstance(widget, QLabel):
+                widget.setTextInteractionFlags(Qt.NoTextInteraction)
         self._show_mcp_state()
         self._update_mode_label()
 
@@ -584,8 +637,21 @@ class MainWindow(QMainWindow):
         self._ui_state.setValue("zoom", factor)
         self._ui_state.sync()
         self._update_status()
-        self.statusBar().showMessage(
-            f"Zoom: {factor:.0%} (Ctrl+0 to reset)", 2500)
+        self.zoom_label.set_factor(factor)
+        if hasattr(self, "title_bar"):
+            self.title_bar._refresh_buttons()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        enable_native_frame(self)
+        if hasattr(self, "title_bar"):
+            self.title_bar._refresh_buttons()
+
+    def nativeEvent(self, eventType, message):
+        handled, result = handle_native_event(self, eventType, message)
+        if handled:
+            return True, result
+        return super().nativeEvent(eventType, message)
 
     def focus_search(self) -> None:
         self._open_log_tool("search")
@@ -647,14 +713,18 @@ class MainWindow(QMainWindow):
 
     def _inspector_button(self) -> QToolButton:
         button = QToolButton()
-        self._inspector_icon_font_height = button.fontMetrics().height()
-        button.setIconSize(QSize(24, 24))
+        side = max(18, button.fontMetrics().height() + 2)
+        button.setIconSize(QSize(side, side))
         button.setIcon(navigation_icon("layout", button.palette()))
         button.setToolTip(tr("Inspector layout"))
         button.setAccessibleName(tr("Inspector layout"))
         button.installEventFilter(self)
         menu = QMenu(button)
         menu.addAction(self.inspector_action)
+        self.minimap_action = QAction(tr("Minimap"), self, checkable=True, checked=True)
+        self.minimap_action.toggled.connect(self.minimap.setVisible)
+        self.minimap_action.toggled.connect(self.minimap_range_label.setVisible)
+        menu.addAction(self.minimap_action)
         menu.addSeparator()
         group = QActionGroup(menu)
         group.setExclusive(True)
@@ -674,6 +744,19 @@ class MainWindow(QMainWindow):
         if not visible and not self.inspector.isHidden():
             self._inspector_splitters[self._inspector_position] = self.splitter.saveState()
         self.inspector.setVisible(visible)
+
+    def _show_message_menu(self, position) -> None:
+        index = self.table.indexAt(position)
+        if not index.isValid():
+            return
+        selection = self.table.selectionModel()
+        if not selection.isRowSelected(index.row()):
+            self.table.selectRow(index.row())
+        selection.setCurrentIndex(index, QItemSelectionModel.NoUpdate)
+        menu = QMenu(self.table)
+        menu.addActions(self.table.actions())
+        menu.exec(self.table.viewport().mapToGlobal(position))
+        menu.deleteLater()
 
     def _set_inspector_position(self, position: str, *, restore: bool = False) -> None:
         if not restore and position == self._inspector_position:
@@ -776,10 +859,18 @@ class MainWindow(QMainWindow):
             elif watched is getattr(self, "_tools_inspector_button", None):
                 watched.setIcon(navigation_icon("layout", watched.palette()))
         if event.type() == QEvent.FontChange and watched is getattr(self, "_tools_inspector_button", None):
-            size = round(24 * watched.fontMetrics().height() / self._inspector_icon_font_height)
-            watched.setIconSize(QSize(size, size))
+            side = max(18, watched.fontMetrics().height() + 2)
+            watched.setIconSize(QSize(side, side))
         if event.type() in (QEvent.Resize, QEvent.LayoutRequest):
             self._rules_height_timer.start(0)
+        if watched in getattr(self, "status_popups", {}):
+            mouse_click = event.type() == QEvent.MouseButtonRelease and event.button() == Qt.LeftButton
+            key_press = event.type() == QEvent.KeyPress and event.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space)
+            if mouse_click or key_press:
+                if isinstance(watched, QToolButton):
+                    watched.setDown(False)
+                self._show_status_popup(watched)
+                return True
         return super().eventFilter(watched, event)
 
     def _section(self, name: str, title: str, color: str, tip: str, content: QWidget) -> QFrame:
@@ -823,7 +914,9 @@ class MainWindow(QMainWindow):
             if required > max_height:
                 required = required_height(panel, width - scroll.verticalScrollBar().sizeHint().width())
             panel.setMinimumHeight(required)
-            scroll.setFixedHeight(min(required, max_height))
+            horizontal_height = (scroll.horizontalScrollBar().sizeHint().height()
+                                 if scroll.horizontalScrollBar().isVisible() else 0)
+            scroll.setFixedHeight(min(required, max_height) + horizontal_height)
         self.rules_splitter.updateGeometry()
 
     def custom_bounds(self) -> Bounds | None:
@@ -961,23 +1054,29 @@ class MainWindow(QMainWindow):
             f"Minimap: {format_ts(hist.start_ms)} – {format_ts(hist.end_ms)}\n"
             + (tr("Zoom: exact selected range") if self._zoom
                else tr("Automatically fitted to the available data in the selected range")))
-        parts = [f"{tr('Total')} <b>{format_count(hist.total)}</b>",
-                 f"<a href='all'>{tr('All')}</a>"]
         selected = self.filter_bar.selected_severities()
+        self.legend_buttons["all"].setText(f"{tr('All')} {format_count(hist.total)}")
+        self.legend_buttons["all"].setStyleSheet(
+            "QToolButton { border: 1px solid palette(mid); border-radius: 3px; padding: 3px 5px; }"
+            "QToolButton:hover { background: palette(midlight); }")
         for cls in SeverityClass:
             color = (CLASS_COLORS[cls].lighter(150) if is_dark() else CLASS_COLORS[cls]).name()
             active = selected != set(ALL_SEVERITIES) and any(
                 severity_class(sev) == cls for sev in selected)
             weight = "bold" if active else "normal"
-            parts.append(f"<a href='{int(cls)}' style='color:{color};font-weight:{weight}'>"
-                         f"■ {tr(SEVERITY_CLASS_LABELS[cls])} {format_count(hist.class_total(cls))}</a>")
-        self.legend.setText(" &nbsp; ".join(parts))
+            button = self.legend_buttons[str(int(cls))]
+            button.setText(f"■ {tr(SEVERITY_CLASS_LABELS[cls])} {format_count(hist.class_total(cls))}")
+            button.setStyleSheet(
+                f"QToolButton {{ color: {color}; font-weight: {weight}; border: 1px solid palette(mid); "
+                "border-radius: 3px; padding: 3px 5px; }"
+                "QToolButton:hover { background: palette(midlight); }")
         if self.highlights.active_rules():
             swatches = " ".join(
                 f"<span style='color:{rule.color}'>■</span>" for rule in hist.highlight_rules)
-            self.legend.setText(self.legend.text() +
-                f" &nbsp; {swatches} "
-                f"{tr('Highlight')} {format_count(total_highlights)}")
+            self.legend_highlights.setText(f"{swatches} {tr('Highlight')} {format_count(total_highlights)}")
+            self.legend_highlights.show()
+        else:
+            self.legend_highlights.hide()
 
     def _filter_severity(self, link: str) -> None:
         if link == "all":
@@ -1230,6 +1329,7 @@ class MainWindow(QMainWindow):
     def _selection_changed(self) -> None:
         selected = self.table.selectionModel().selectedRows()
         self.copy_action.setEnabled(bool(selected))
+        self.show_inspector_action.setEnabled(bool(selected))
         self._update_selection_marker()
         if len(selected) > 1:
             self.set_live(False)
@@ -1251,6 +1351,68 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(tr("Copied {count} rows", count=len(rows)), 5000)
 
     # ----------------------------------------------------------------- status
+    def _show_status_popup(self, widget: QWidget) -> None:
+        popup = self.status_popups[widget]
+        if widget is self.mode_label:
+            action = tr("Disable autoscroll") if self._live else tr("Enable autoscroll")
+            popup.set_text(
+                f"<p>{html.escape(self.mode_label.toolTip()).replace(chr(10), '<br>')}</p>"
+                f'<p><a href="status:autoscroll">{action}</a></p>')
+        elif widget is self.listener_label:
+            snap = self.service.snapshot()
+            address = snap.listener_display_address or tr("Receiving stopped")
+            error = f"<p>{html.escape(snap.listener_error)}</p>" if snap.listener_error else ""
+            popup.set_text(
+                f"<p>{html.escape(address)}</p>{error}<p>" + tr(
+                    "Devices send syslog to the displayed listening address and port. UDP does not "
+                    "confirm delivery and can lose messages. UDP and plain TCP are unencrypted; "
+                    "TLS encrypts the connection. Reception continues independently of autoscroll.") +
+                '</p><p><a href="status:receiving">' +
+                (tr("Stop receiving") if self.service.listening else tr("Start receiving")) +
+                '</a><br><a href="status:settings">' + tr("Settings") + '</a></p>')
+        elif widget is self.firewall_label:
+            popup.set_text(
+                f"<p>{html.escape(self.firewall_label.toolTip()).replace(chr(10), '<br>')}</p>"
+                f'<p><a href="status:firewall">{tr("Click for details")}</a><br>'
+                f'<a href="status:recheck">{tr("Check again")}</a></p>')
+        elif widget is self.mcp_label:
+            popup.set_text(
+                f"<p>{html.escape(self.mcp_label.toolTip()).replace(chr(10), '<br>')}</p>"
+                "<p>" + tr(
+                    "The MCP indicator is a read-only helper for AI assistants on this PC. Click it "
+                    "to copy the connection settings, or turn the server off in Settings. There is no "
+                    "password: other programs on this PC can read stored messages. Your AI tool may "
+                    "send queried text to an external provider.") + "</p>"
+                f'<p><a href="status:mcp">{tr("Copy configuration")}</a><br>'
+                f'<a href="status:settings">{tr("Settings")}</a></p>')
+        elif widget is self.update_label:
+            popup.set_text(
+                f"<p>{html.escape(self.update_label.toolTip())}</p>"
+                f'<p><a href="status:update">{tr("Open the latest release")}</a></p>')
+        elif widget is self.zoom_label:
+            popup.set_text(
+                f"<p>{html.escape(self.zoom_label.toolTip())}</p>"
+                f'<p><a href="status:zoom">{tr("Reset zoom")}</a></p>')
+        popup.show_for(widget)
+
+    def _status_popup_link(self, link: str) -> None:
+        if link == "status:autoscroll":
+            self.live_action.setChecked(not self._live)
+        elif link == "status:receiving":
+            self.listen_action.trigger()
+        elif link == "status:settings":
+            self.open_settings()
+        elif link == "status:firewall":
+            self.show_firewall_details()
+        elif link == "status:recheck":
+            self.check_firewall()
+        elif link == "status:mcp":
+            self.show_mcp_details()
+        elif link == "status:update":
+            self._open_update("")
+        elif link == "status:zoom":
+            self.zoom_controller.set_zoom(1.0)
+
     @Slot()
     def _update_status(self) -> None:
         snap = self.service.snapshot()
@@ -1260,9 +1422,14 @@ class MainWindow(QMainWindow):
         text, tip = status_text.counters(snap, rates, compact=self.zoom_controller.factor > 1.0)
         self.counter_label.setText(text)
         self.counter_label.setToolTip(tip)
-        self.storage_label.setText(status_text.storage(snap, self.service.settings.max_storage_bytes,
-                                                       self.service.settings.archive_max_bytes))
-        self.storage_label.setToolTip(status_text.storage_tooltip(snap))
+        self.status_popups[self.counter_label].set_text(status_text.counters_explanation(snap, rates))
+        max_bytes = self.service.settings.max_storage_bytes
+        archive_max = self.service.settings.archive_max_bytes
+        self.storage_label.setText(status_text.storage(snap, max_bytes, archive_max))
+        warning = status_text.storage_tooltip(snap)
+        click = tr("Click for an explanation")
+        self.storage_label.setToolTip(f"{warning}\n{click}" if warning else click)
+        self.storage_info.set_text(status_text.storage_explanation(snap, max_bytes, archive_max))
         if self.tray:
             self.tray.update_status(snap)
 
@@ -1393,6 +1560,7 @@ class MainWindow(QMainWindow):
                 dialog = SettingsDialog(self.service.settings, self, embedded=True)
                 self._settings_page = dialog
                 dialog.applied.connect(self.apply_settings)
+                dialog.help_requested.connect(self.open_app_link)
             elif name == "about":
                 dialog = AboutDialog(self, embedded=True)
             else:
@@ -1446,7 +1614,7 @@ class MainWindow(QMainWindow):
             page_layout.addWidget(title)
             scroll = QScrollArea(widgetResizable=True)
             scroll.setFrameShape(QScrollArea.NoFrame)
-            content_widths = {"about": 640, "settings": 860, "import": 1000, "export": 1000, "validation": 1000}
+            content_widths = {"settings": 860, "import": 1000, "export": 1000, "validation": 1000}
             if name in content_widths:
                 dialog.setMaximumWidth(content_widths[name])
                 content = QWidget()
@@ -1466,6 +1634,8 @@ class MainWindow(QMainWindow):
             self._export_dialog._boot_marker = self.service.settings.boot_marker
         self.current_page = name
         self.pages.setCurrentWidget(self._pages[name])
+        if hasattr(self, "tools_group"):
+            self.tools_group.setVisible(name == "logs")
         for key in PAGES:
             self.sidebar.buttons[key].defaultAction().setChecked(key == name)
         if name == "analysis":
@@ -1524,6 +1694,24 @@ class MainWindow(QMainWindow):
     @Slot()
     def show_about(self) -> None:
         self.show_page("about")
+
+    @Slot()
+    def show_storage_help(self) -> None:
+        self.open_app_link(HELP_STORAGE)
+
+    @Slot(str)
+    def open_app_link(self, link: str) -> None:
+        if link == SETTINGS_BUDGET:
+            self._open_setting("budget")
+            return
+        if link == SETTINGS_ARCHIVE:
+            self._open_setting("archive_budget")
+            return
+        if not link.startswith("help:"):
+            return
+        self.show_page("about")
+        about = self._pages["about"].findChild(AboutDialog)
+        about.follow_link(link)
 
     def open_diagnostics(self) -> None:
         self.show_page("validation")
@@ -1598,6 +1786,7 @@ class MainWindow(QMainWindow):
             s.setValue(f"{position}_inspector_splitter", state)
         s.setValue("inspector_position", self._inspector_position)
         s.setValue("inspector_visible", self.inspector_action.isChecked())
+        s.setValue("minimap_visible", self.minimap_action.isChecked())
         s.setValue("statistics_mode", self.inspector.mode)
         s.setValue("statistics_similarity", self.inspector.similarity)
         s.setValue("search_options", json.dumps(asdict(self.search_options.options())))
@@ -1666,6 +1855,7 @@ class MainWindow(QMainWindow):
             position = "bottom"
         self._set_inspector_position(position, restore=True)
         self.inspector_action.setChecked(str(s.value("inspector_visible", True)).lower() == "true")
+        self.minimap_action.setChecked(str(s.value("minimap_visible", True)).lower() == "true")
         self.inspector.set_mode(str(s.value("statistics_mode", "exact")))
         try:
             self.inspector.set_similarity(float(s.value("statistics_similarity", DEFAULT_SIMILARITY)))

@@ -350,7 +350,8 @@ def test_app_icon_exports_multi_resolution_ico(qtbot):
     from PySide6.QtGui import QImage
 
     from syslog_monitor.ui.icons import ICO_SIZES, app_ico_bytes, app_icon
-    assert not app_icon().isNull()
+    icon = app_icon()
+    assert not icon.isNull()
     data = app_ico_bytes()
     reserved, kind, count = struct.unpack_from("<HHH", data)
     assert (reserved, kind, count) == (0, 1, len(ICO_SIZES))
@@ -359,17 +360,35 @@ def test_app_icon_exports_multi_resolution_ico(qtbot):
         assert width == (0 if size == 256 else size)
         image = QImage.fromData(data[offset:offset + length], "PNG")
         assert (image.width(), image.height()) == (size, size)
+        assert image.convertToFormat(QImage.Format_ARGB32_Premultiplied) == icon.pixmap(size).toImage()
 
 
 def test_refreshed_app_icon_preserves_status_and_transparency(qtbot):
     from syslog_monitor.ui.icons import ICO_SIZES, STATE_COLORS, app_pixmap
 
     for size in ICO_SIZES:
-        for state, color in STATE_COLORS.items():
-            image = app_pixmap(size, state).toImage()
+        images = {state: app_pixmap(size, state).toImage() for state in STATE_COLORS}
+        for image in images.values():
             assert image.pixelColor(0, 0).alpha() == 0
-            assert image.pixelColor(round(49 * size / 64), round(49 * size / 64)) == color
-        image = app_pixmap(size).toImage()
-        top = image.pixelColor(round(9 * size / 64), round(10 * size / 64))
-        bottom = image.pixelColor(round(9 * size / 64), round(53 * size / 64))
-        assert top.lightness() > bottom.lightness()
+        assert images["running"] != images["stopped"]
+        assert images["running"] != images["error"]
+        assert images["stopped"] != images["error"]
+        assert not any(
+            color.alpha() and color.green() > color.red() + 30 and color.green() > color.blue() + 30
+            for y in range(size) for x in range(size)
+            for color in (images["running"].pixelColor(x, y),))
+
+
+def test_app_icon_has_open_magnifier_and_colored_tray_states(qtbot):
+    from syslog_monitor.ui.icons import app_pixmap
+
+    running = app_pixmap().toImage()
+    lens_interior = running.pixelColor(43, 36)
+    assert running.pixelColor(43, 25).lightness() > lens_interior.lightness() + 40
+    assert running.pixelColor(55, 48).lightness() > lens_interior.lightness() + 40
+    blue = running.pixelColor(20, 17)
+    grey = app_pixmap(state="stopped").toImage().pixelColor(20, 17)
+    red = app_pixmap(state="error").toImage().pixelColor(20, 17)
+    assert blue.blue() > blue.red()
+    assert grey.red() == grey.green() == grey.blue()
+    assert red.red() > red.blue()

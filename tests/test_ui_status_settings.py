@@ -17,6 +17,66 @@ def test_listener_toggle(qtbot, window):
     assert window.service.listening
 
 
+def test_storage_status_percentages_and_popup():
+    from syslog_monitor.stats import StatsSnapshot
+    from syslog_monitor.ui import status_text
+
+    snap = StatsSnapshot(storage_bytes=512, archive_bytes=1500, archive_expiring_ms=1)
+    text = status_text.storage(snap, 1024, 1000)
+    assert "DB 50%" in text and "Archive 150%" in text and "⏳" in text
+    assert "512" not in text and "1.5" not in text
+    popup = status_text.storage_explanation(snap, 1024, 1000)
+    assert "512" in popup and "1.5" in popup
+    assert "Archive off" in status_text.storage(snap, 1024, 0)
+    assert "DB off" in status_text.storage(snap, 0, 0)
+
+
+def test_storage_status_opens_popup_with_mouse_and_keyboard(qtbot, window):
+    from PySide6.QtCore import Qt
+
+    qtbot.mouseClick(window.storage_label, Qt.LeftButton)
+    assert window.storage_info.popup.isVisible()
+    assert " of " in window.storage_info.label.text()
+    window.storage_info.popup.hide()
+    window.storage_label.setFocus()
+    qtbot.keyClick(window.storage_label, Qt.Key_Space)
+    assert window.storage_info.popup.isVisible()
+    window.storage_info.popup.hide()
+
+
+def test_status_popups_explain_and_control_independent_states(qtbot, window):
+    from PySide6.QtCore import Qt
+
+    window._update_status()
+    for widget in (window.mode_label, window.listener_label, window.counter_label, window.firewall_label):
+        qtbot.mouseClick(widget, Qt.LeftButton)
+        popup = window.status_popups[widget]
+        assert popup.popup.isVisible() and popup.label.text()
+        popup.popup.hide()
+    counters = window.status_popups[window.counter_label].label.text()
+    assert "since this program started" in counters
+    assert "previous status update" in counters
+    assert "currently waiting" in counters
+    window._show_status_popup(window.mode_label)
+    window.status_popups[window.mode_label]._link_activated("status:autoscroll")
+    assert not window._live and window.service.listening
+    window._show_status_popup(window.mode_label)
+    assert "Enable autoscroll" in window.status_popups[window.mode_label].label.text()
+    window.status_popups[window.mode_label]._link_activated("status:autoscroll")
+    assert window._live
+    window._show_status_popup(window.listener_label)
+    assert "UDP" in window.status_popups[window.listener_label].label.text()
+    window.status_popups[window.listener_label]._link_activated("status:receiving")
+    assert not window.service.listening and window._live
+    window.status_popups[window.listener_label]._link_activated("status:receiving")
+    window.zoom_controller.set_zoom(1.1)
+    qtbot.mouseClick(window.zoom_label, Qt.LeftButton)
+    assert window.status_popups[window.zoom_label].popup.isVisible()
+    assert window.zoom_controller.factor == 1.1
+    window.status_popups[window.zoom_label]._link_activated("status:zoom")
+    assert window.zoom_controller.factor == 1.0
+
+
 def test_firewall_status_is_shown_and_rechecked(qtbot, tmp_path):
     from syslog_monitor.firewall import FirewallCheck, Level
 
@@ -159,6 +219,56 @@ def test_mcp_status_details_and_settings(qtbot, tmp_path, monkeypatch):
 
 def test_without_mcp_the_status_label_is_hidden(window):
     assert window.mcp is None and window.mcp_label.isHidden()
+
+
+def _layout_holding(root, widget):
+    def walk(layout):
+        if layout is None:
+            return None
+        for index in range(layout.count()):
+            item = layout.itemAt(index)
+            if item.widget() is widget:
+                return layout
+            found = walk(item.layout())
+            if found is not None:
+                return found
+        return None
+
+    return walk(root.layout())
+
+
+def test_settings_explanations_sit_on_their_fields(qtbot):
+    from PySide6.QtWidgets import QLabel
+    from syslog_monitor.ui.info_button import InfoButton
+    from syslog_monitor.ui.settings_dialog import SettingsDialog
+
+    dialog = SettingsDialog(Settings())
+    qtbot.addWidget(dialog)
+    visible = []
+    for index in range(dialog.layout().count()):
+        widget = dialog.layout().itemAt(index).widget()
+        if isinstance(widget, QLabel):
+            visible.append(widget.text())
+    assert not any("Port < 1024" in text or "Language changes" in text for text in visible)
+
+    def info_beside(widget):
+        row = _layout_holding(dialog, widget)
+        buttons = []
+        for index in range(row.count()):
+            child = row.itemAt(index).widget()
+            if isinstance(child, InfoButton):
+                buttons.append(child)
+        assert len(buttons) == 1
+        return buttons[0].label.text()
+
+    assert "Language changes take effect" in info_beside(dialog.language)
+    assert "changed data directory" in info_beside(dialog.data_dir)
+    assert "UDP and TCP are unencrypted" in info_beside(dialog.udp_enabled)
+    assert "UDP and TCP are unencrypted" in info_beside(dialog.tcp_enabled)
+    assert "Port &lt; 1024" in info_beside(dialog.port)
+    assert "Port &lt; 1024" in info_beside(dialog.tcp_port)
+    assert "Port &lt; 1024" in info_beside(dialog.tls_port)
+    assert "whichever comes first" in dialog.storage_info["retention"].label.text()
 
 
 def test_listener_settings_controls_and_validation(qtbot):

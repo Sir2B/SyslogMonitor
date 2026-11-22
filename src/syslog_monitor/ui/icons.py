@@ -1,14 +1,14 @@
-"""Programmatically drawn icons (no binary assets to maintain)."""
+"""Scalable log-and-magnifier app icon and navigation icons, drawn with Qt without binary assets."""
 
 from __future__ import annotations
 
 import struct
 
-from PySide6.QtCore import QBuffer, QIODevice, Qt
-from PySide6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPalette, QPen, QPixmap
+from PySide6.QtCore import QBuffer, QIODevice, QPointF, QRectF, Qt
+from PySide6.QtGui import QBrush, QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPalette, QPen, QPixmap
 
 STATE_COLORS = {
-    "running": QColor(40, 160, 70),
+    "running": QColor(70, 155, 235),
     "stopped": QColor(130, 130, 130),
     "error": QColor(214, 39, 40),
 }
@@ -37,6 +37,11 @@ def navigation_icon(name: str, palette: QPalette) -> QIcon:
         "settings": (),
         "layout": (((3, 4), (21, 4), (21, 20), (3, 20), (3, 4)),
                    ((15, 4), (15, 20)), ((15, 12), (21, 12))),
+        "minimize": (((5, 12), (19, 12)),),
+        "maximize": (((5, 5), (19, 5), (19, 19), (5, 19), (5, 5)),),
+        "restore": (((8, 6), (18, 6), (18, 16), (8, 16)),
+                    ((6, 8), (16, 8), (16, 18), (6, 18), (6, 8))),
+        "close": (((6, 6), (18, 18)), ((18, 6), (6, 18))),
         "filter": (((3, 4), (21, 4), (14, 12), (14, 20), (10, 18), (10, 12), (3, 4)),),
         "highlight": (((7, 15), (16, 3), (21, 7), (12, 19), (7, 15)),
                       ((7, 15), (4, 20), (10, 20))),
@@ -87,25 +92,50 @@ def app_pixmap(size: int = _DESIGN_SIZE, state: str = "running") -> QPixmap:
     painter.setRenderHint(QPainter.Antialiasing)
     painter.scale(size / _DESIGN_SIZE, size / _DESIGN_SIZE)
     background = QLinearGradient(4, 4, 60, 60)
-    background.setColorAt(0, QColor(47, 78, 112))
-    background.setColorAt(1, QColor(25, 42, 65))
+    background.setColorAt(0, QColor(35, 49, 66))
+    background.setColorAt(1, QColor(23, 35, 48))
     painter.setBrush(background)
-    painter.setPen(QPen(QColor(75, 109, 143), 1))
-    painter.drawRoundedRect(4, 4, 56, 56, 12, 12)
     painter.setPen(Qt.NoPen)
-    for i, (width, color) in enumerate(((40, QColor(220, 230, 240)), (28, QColor(245, 150, 20)),
-                                        (34, QColor(220, 230, 240)))):
-        painter.setBrush(color)
-        painter.drawRoundedRect(12, 14 + i * 11, width, 6, 2, 2)
-    painter.setBrush(STATE_COLORS.get(state, STATE_COLORS["stopped"]))
-    painter.setPen(QPen(QColor(25, 42, 65), 2.5))
-    painter.drawEllipse(38, 38, 22, 22)
+    painter.drawRoundedRect(QRectF(4, 4, 56, 56), 10, 10)
+    accent = STATE_COLORS.get(state, STATE_COLORS["stopped"])
+    hue = max(0.0, accent.hsvHueF())
+    saturation = accent.hsvSaturationF()
+    tones = ((0.25, 1.0, 0.65, 0.95), (0.6, 0.94, 0.8, 0.92),
+             (0.85, 0.85, 1.0, 0.84), (1.0, 0.72, 1.0, 0.61))
+
+    def log_line(x: float, y: float, width: float, height: float, level: int) -> None:
+        start_saturation, start_value, end_saturation, end_value = tones[level]
+        gradient = QLinearGradient(x, y, x + width, y)
+        gradient.setColorAt(0, QColor.fromHsvF(hue, saturation * start_saturation, start_value))
+        gradient.setColorAt(1, QColor.fromHsvF(hue, saturation * end_saturation, end_value))
+        painter.setBrush(gradient)
+        painter.drawRoundedRect(QRectF(x, y, width, height), height / 2, height / 2)
+
+    for level, (y, width) in enumerate(((15, 37), (23.5, 20), (31.5, 17), (39.5, 17))):
+        log_line(11, y, width, 5.5, level)
+
+    lens = QLinearGradient(35, 25, 57, 51)
+    lens.setColorAt(0, QColor.fromHsvF(hue, saturation * 0.18, 1.0))
+    lens.setColorAt(1, QColor.fromHsvF(hue, saturation * 0.8, 0.95))
+    painter.setPen(QPen(QBrush(lens), 5, Qt.SolidLine, Qt.RoundCap))
+    painter.drawLine(QPointF(51.3, 44), QPointF(56.2, 49))
+    painter.setPen(Qt.NoPen)
+    painter.setBrush(background)
+    painter.drawEllipse(QRectF(32, 24.5, 22, 22))
+    log_line(35.5, 30.5, 12, 4.5, 1)
+    log_line(35, 37.5, 11, 4.5, 2)
+    painter.setBrush(Qt.NoBrush)
+    painter.setPen(QPen(QBrush(lens), 2.5))
+    painter.drawEllipse(QRectF(32, 24.5, 22, 22))
     painter.end()
     return pixmap
 
 
 def app_icon(state: str = "running") -> QIcon:
-    return QIcon(app_pixmap(_DESIGN_SIZE, state))
+    icon = QIcon()
+    for size in ICO_SIZES:
+        icon.addPixmap(app_pixmap(size, state))
+    return icon
 
 
 def app_ico_bytes(sizes: tuple[int, ...] = ICO_SIZES) -> bytes:

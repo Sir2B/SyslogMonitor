@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import html
+
 from syslog_monitor.firewall import FirewallCheck, Level
 from syslog_monitor.i18n import tr
 from syslog_monitor.stats import StatsSnapshot
@@ -26,7 +28,9 @@ def counters(snap: StatsSnapshot, rates, *, compact: bool) -> tuple[str, str]:
                 queued=format_count(snap.queued))
     live_rates = tr("Live: {received:.1f}/s received · {stored:.1f}/s stored · {dropped:.1f}/s dropped",
                     received=rates.received, stored=rates.persisted, dropped=rates.dropped)
-    text = counts if compact else f"{counts}<br>{_span(live_rates, '#555')}"
+    text = tr("Reception {rate:.1f}/s", rate=rates.received)
+    if snap.queued:
+        text += " · " + tr("Queued {count}", count=format_count(snap.queued))
     losses = snap.dropped_queue_full + snap.dropped_write_error + snap.dropped_tcp_framing
     if losses:
         text += " · " + _bold(f"{tr('dropped')} {format_count(losses)}", RED)
@@ -37,19 +41,72 @@ def counters(snap: StatsSnapshot, rates, *, compact: bool) -> tuple[str, str]:
     return text, f"{counts}\n{live_rates}"
 
 
+def counters_explanation(snap: StatsSnapshot, rates) -> str:
+    _, tip = counters(snap, rates, compact=True)
+    intro = tr("Received and stored are totals since this program started, not counts for the selected "
+               "time range. Stopping reception does not reset them. Restarting the program does.")
+    queue = tr("Queued is the number of messages currently waiting to be written to the database. "
+               "It is a current value, not a total. Received messages may still be waiting or may "
+               "have been dropped; stored means successfully written, not the current database size.")
+    rate = tr("Rates per second are averages since the previous status update. Filters, archives and "
+              "the displayed time range do not affect these counters.")
+    losses = snap.dropped_queue_full + snap.dropped_write_error + snap.dropped_tcp_framing
+    details = tr("Dropped {dropped} · TCP connections rejected {rejected} · TLS handshakes failed {failed}",
+                 dropped=format_count(losses), rejected=format_count(snap.tcp_connections_rejected),
+                 failed=format_count(snap.tls_handshake_failures))
+    return (f"<p>{intro}</p><p>{html.escape(tip).replace(chr(10), '<br>')}</p>"
+            f"<p>{queue}</p><p>{rate}</p><p>{details}</p>")
+
+
 def storage(snap: StatsSnapshot, max_bytes: int, archive_max_bytes: int = 0) -> str:
-    text = f"DB {format_bytes(snap.storage_bytes)} / {format_bytes(max_bytes)}"
-    if archive_max_bytes or snap.archive_bytes:
-        limit = format_bytes(archive_max_bytes) if archive_max_bytes else tr("off")
-        archive = f"{tr('Archive')} {format_bytes(snap.archive_bytes)} / {limit}"
-        if snap.archive_expiring_ms:
-            archive = _span(archive + " ⏳", AMBER)
-        text += f" · {archive}"
+    db = f"{100 * snap.storage_bytes / max_bytes:.0f}%" if max_bytes > 0 else tr("off")
+    archive_usage = (f"{100 * snap.archive_bytes / archive_max_bytes:.0f}%"
+                     if archive_max_bytes > 0 else tr("off"))
+    archive = f"{tr('Archive')} {archive_usage}"
+    if snap.archive_expiring_ms:
+        archive = _span(archive + " ⏳", AMBER)
+    text = f"DB {db} · {archive}"
     if snap.writer_error:
-        return f"{_bold(snap.writer_error, RED)} · {text}"
+        return f"{_bold(html.escape(snap.writer_error), RED)} · {text}"
     if snap.storage_budget_exceeded:
         return f"{_bold(tr('Budget exceeded'), AMBER)} · {text}"
     return text
+
+
+def storage_explanation(snap: StatsSnapshot, max_bytes: int, archive_max_bytes: int = 0) -> str:
+    """Popup for the DB / archive status: current sizes plus links to Settings and About."""
+    from syslog_monitor.ui.guide import HELP_OVERVIEW, HELP_STORAGE, SETTINGS_ARCHIVE, SETTINGS_BUDGET
+
+    parts = ["<p>" + tr(
+        "<b>Live data (DB)</b> {used} of {limit}: the database Logs shows, searches and filters directly.",
+        used=format_bytes(snap.storage_bytes), limit=format_bytes(max_bytes)) + "</p>"]
+    if archive_max_bytes:
+        parts.append("<p>" + tr(
+            "<b>Archive</b> {used} of {limit}: older messages, compressed. Choose one in the "
+            "<b>Live data</b> selector next to the time range. Reception continues meanwhile.",
+            used=format_bytes(snap.archive_bytes), limit=format_bytes(archive_max_bytes)) + "</p>")
+    else:
+        parts.append("<p>" + tr(
+            "<b>Archive</b> is off ({used}). Messages past the retention period or storage budget "
+            "are deleted instead of kept.", used=format_bytes(snap.archive_bytes)) + "</p>")
+    if snap.writer_error:
+        parts.append(f"<p>{html.escape(snap.writer_error)}</p>")
+    elif snap.storage_budget_exceeded:
+        parts.append("<p>" + tr("The live database is over its storage budget. The oldest messages "
+                                "are being archived or deleted.") + "</p>")
+    if snap.archive_expiring_ms:
+        from syslog_monitor.ui.formatting import format_ts
+        parts.append("<p>" + tr(
+            "The archive is almost full. Archived messages up to {time} will be deleted soon.",
+            time=format_ts(snap.archive_expiring_ms)[:16]) + "</p>")
+    parts.append(
+        "<p>"
+        f'<a href="{SETTINGS_BUDGET}">{tr("Open storage budget in Settings")}</a><br>'
+        f'<a href="{SETTINGS_ARCHIVE}">{tr("Open archive budget in Settings")}</a><br>'
+        f'<a href="{HELP_STORAGE}">{tr("More about storage and the archive…")}</a><br>'
+        f'<a href="{HELP_OVERVIEW}">{tr("All explanations")}</a>'
+        "</p>")
+    return "".join(parts)
 
 
 def storage_tooltip(snap: StatsSnapshot) -> str:

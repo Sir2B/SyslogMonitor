@@ -64,13 +64,30 @@ def test_banner_tracks_message_order_and_default(qtbot, window, caplog):
     assert table.viewport().height() > 0
 
 
+def test_selecting_wide_message_keeps_horizontal_position(qtbot, window):
+    from PySide6.QtWidgets import QAbstractItemView
+
+    send(window, "<14>wide message")
+    qtbot.waitUntil(lambda: window.model.rowCount() == 1)
+    window.resize(1400, 850)
+    window.table.setColumnWidth(6, 2400)
+    qtbot.waitUntil(lambda: window.table.horizontalScrollBar().maximum() > 0)
+    bar = window.table.horizontalScrollBar()
+    for offset in (0, min(100, bar.maximum())):
+        bar.setValue(offset)
+        rect = window.table.visualRect(window.model.index(0, 6)).intersected(window.table.viewport().rect())
+        qtbot.mouseClick(window.table.viewport(), Qt.LeftButton, pos=rect.center())
+        assert bar.value() == offset
+        window.table.scrollTo(window.model.index(0, 0), QAbstractItemView.PositionAtCenter)
+        assert bar.value() == offset
+
+
 def test_newer_banner_row_replaces_sidebar_scroll_controls(qtbot, window):
     from PySide6.QtWidgets import QToolBar
 
     window._set_message_order(False)
     assert not window.findChildren(QToolBar)
-    tools = window.log_page.layout().itemAt(0).layout()
-    assert tools.itemAt(0).widget() is window.tools_group
+    assert window.tools_group.parentWidget() is window.title_bar
     assert window.rules_splitter.widget(0) is window.filter_section
     banner = window.newer_banner
     assert window._live and banner.isHidden()
@@ -206,9 +223,10 @@ def test_live_view_shows_new_messages(qtbot, window):
     assert window.model.row_at(1).message == "request ok"
     qtbot.waitUntil(lambda: window.minimap.histogram is not None and window.minimap.histogram.total == 2,
                     timeout=5000)
-    assert "Error 1" in window.legend.text()
-    qtbot.waitUntil(lambda: "stored 2" in window.counter_label.text(), timeout=5000)
-    assert "Live:" in window.counter_label.text()
+    assert any("Error 1" in button.text() for button in window.legend_buttons.values())
+    assert window.legend_buttons["all"].text() == "All 2"
+    qtbot.waitUntil(lambda: "stored 2" in window.counter_label.toolTip(), timeout=5000)
+    assert "Reception" in window.counter_label.text()
 
 
 def test_newest_at_bottom_and_live_follows_until_scrolling_up(qtbot, window):

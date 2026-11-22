@@ -7,7 +7,10 @@ import weakref
 
 from PySide6.QtCore import QMargins, QObject, QEvent, QSize, Qt, Signal
 from PySide6.QtGui import QFont
-from PySide6.QtWidgets import QApplication, QHeaderView, QLayout, QSplitter, QWidget
+from PySide6.QtWidgets import QApplication, QHeaderView, QLayout, QSplitter, QToolButton, QWidget
+
+from syslog_monitor.i18n import tr
+from syslog_monitor.ui.icons import navigation_icon
 from shiboken6 import isValid
 
 MIN_ZOOM = 0.75
@@ -28,6 +31,39 @@ def _scaled_dimension(value: int, factor: float) -> int:
     if value >= 1_000_000:
         return value
     return max(0, round(value * factor))
+
+
+class ZoomIndicator(QToolButton):
+    """Magnifier and percentage, shown in the status bar while the interface is zoomed."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._factor = 1.0
+        self.setAutoRaise(True)
+        self.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.NoFocus)
+        self.hide()
+
+    def set_factor(self, factor: float) -> None:
+        self._factor = factor
+        self.setVisible(factor != 1.0)
+        if self.isVisible():
+            self._refresh()
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if self.isVisible() and event.type() in (QEvent.PaletteChange, QEvent.FontChange):
+            self._refresh()
+
+    def _refresh(self) -> None:
+        height = max(12, self.fontMetrics().height())
+        self.setIconSize(QSize(height, height))
+        self.setIcon(navigation_icon("search", self.palette()))
+        percent = f"{self._factor:.0%}"
+        self.setText(percent)
+        self.setToolTip(tr("Interface zoom is {percent}. Open the popup to reset, or press Ctrl+0.", percent=percent))
+        self.setAccessibleName(tr("Interface zoom {percent}", percent=percent))
 
 
 class ZoomController(QObject):

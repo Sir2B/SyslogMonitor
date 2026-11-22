@@ -165,6 +165,13 @@ class EventTable(QTableView):
         self.setItemDelegate(EventCellDelegate(self))
         self.setItemDelegateForColumn(1, SeverityBadgeDelegate(self))
 
+    def scrollTo(self, index, hint=QTableView.EnsureVisible) -> None:
+        # Selecting a partly visible wide cell must not move the other columns out of view.
+        horizontal = self.horizontalScrollBar()
+        position = horizontal.value()
+        super().scrollTo(index, hint)
+        horizontal.setValue(position)
+
     def eventFilter(self, watched, event) -> bool:
         if watched is self.horizontalHeader() and event.type() == QEvent.Resize and hasattr(self, "header_settings"):
             self._position_header_settings()

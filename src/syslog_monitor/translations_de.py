@@ -58,6 +58,26 @@ GERMAN_TRANSLATIONS = {
     "Show 1 more active entry": "1 weiteren aktiven Eintrag anzeigen",
     "Show {count} more active entries": "{count} weitere aktive Einträge anzeigen",
     "Inspector layout": "Inspektor-Layout",
+    "Storage and archive": "Speicher und Archiv",
+    "Show message inspector": "Nachrichteninspektor anzeigen",
+    "Selecting a message does not move the table horizontally. Hide unneeded columns using the table header. Right-click a message and choose Show message inspector to reopen its details.":
+        "Beim Auswählen einer Nachricht bleibt die horizontale Tabellenposition erhalten. Nicht benötigte Spalten lassen sich im Tabellenkopf ausblenden. Rechtsklick auf eine Nachricht und „Nachrichteninspektor anzeigen“ öffnet ihre Details wieder.",
+    "Reception {rate:.1f}/s": "Empfang {rate:.1f}/s",
+    "Queued {count}": "Wartend {count}",
+    "Disable autoscroll": "Autoscroll ausschalten",
+    "Open the latest release": "Neueste Version öffnen",
+    "Interface zoom is {percent}. Open the popup to reset, or press Ctrl+0.":
+        "Oberflächenzoom: {percent}. Zum Zurücksetzen das Popup öffnen oder Strg+0 drücken.",
+    "Received and stored are totals since this program started, not counts for the selected time range. Stopping reception does not reset them. Restarting the program does.":
+        "Empfangen und gespeichert sind Summen seit diesem Programmstart, nicht für den gewählten Zeitraum. Empfang stoppen setzt sie nicht zurück, ein Programmneustart schon.",
+    "Queued is the number of messages currently waiting to be written to the database. It is a current value, not a total. Received messages may still be waiting or may have been dropped; stored means successfully written, not the current database size.":
+        "In der Warteschlange steht die aktuelle Anzahl der Nachrichten, die noch in die Datenbank geschrieben werden müssen. Das ist keine Summe. Empfangene Nachrichten können noch warten oder verworfen worden sein. Gespeichert bedeutet erfolgreich geschrieben, nicht die aktuelle Datenbankgröße.",
+    "Rates per second are averages since the previous status update. Filters, archives and the displayed time range do not affect these counters.":
+        "Die Raten pro Sekunde sind Durchschnittswerte seit der letzten Statusaktualisierung. Filter, Archive und der angezeigte Zeitraum beeinflussen diese Zähler nicht.",
+    "Dropped {dropped} · TCP connections rejected {rejected} · TLS handshakes failed {failed}":
+        "Verworfen {dropped} · TCP-Verbindungen abgelehnt {rejected} · TLS-Handshakes fehlgeschlagen {failed}",
+    "Devices send syslog to the displayed listening address and port. UDP does not confirm delivery and can lose messages. UDP and plain TCP are unencrypted; TLS encrypts the connection. Reception continues independently of autoscroll.":
+        "Geräte senden Syslog an die angezeigte Empfangsadresse und den Port. UDP bestätigt die Zustellung nicht und kann Nachrichten verlieren. UDP und normales TCP sind unverschlüsselt; TLS verschlüsselt die Verbindung. Der Empfang läuft unabhängig von Autoscroll.",
     "Inspector below": "Inspektor unten",
     "Inspector on the right": "Inspektor rechts",
     "Could not restore inspector layout": "Inspektor-Layout konnte nicht wiederhergestellt werden",
@@ -78,6 +98,10 @@ GERMAN_TRANSLATIONS = {
     "Minimize or quit": "Minimieren oder beenden",
     "Minimize to tray": "In den Infobereich minimieren",
     "Minimize window": "Fenster minimieren",
+    "Maximize": "Maximieren",
+    "Restore": "Wiederherstellen",
+    "Drag to move the window. Double-click to maximize or restore.":
+        "Ziehen, um das Fenster zu verschieben. Doppelklick maximiert oder stellt wieder her.",
     "Quit application": "Anwendung beenden",
     "Receiving, storage and running jobs continue.": "Empfang, Speicherung und laufende Aufgaben laufen weiter.",
     "Stops receiving and running jobs, then closes the application.":
@@ -478,6 +502,126 @@ GERMAN_TRANSLATIONS = {
         "Maximale Größe der Live-Datenbank, die direkt angezeigt und durchsucht wird",
     "Messages beyond the retention period or storage budget are compressed (xz, about 35x smaller) into archive files instead of being deleted.\nThe oldest archive file is deleted when this budget is exceeded. 0 = off.":
         "Nachrichten jenseits von Aufbewahrungsdauer oder Speicherlimit werden komprimiert (xz, etwa 35-mal kleiner) in Archivdateien verschoben statt gelöscht.\nBei Überschreitung dieses Limits wird die älteste Archivdatei gelöscht. 0 = aus.",
+    "Click for an explanation": "Für eine Erklärung klicken",
+    "More information": "Weitere Informationen",
+    "More about storage and the archive…": "Mehr zu Speicherung und Archiv…",
+    "How long messages stay in the <b>live data</b> (shown in Logs). Older messages are moved to the archive, or deleted if the archive is off.":
+        "Wie lange Nachrichten in den <b>Live-Daten</b> (Ansicht Logs) bleiben. Ältere Nachrichten werden ins Archiv verschoben oder gelöscht, wenn das Archiv aus ist.",
+    "Maximum size of the <b>live data</b>: the database that Logs shows, searches and filters directly.":
+        "Maximale Größe der <b>Live-Daten</b>: der Datenbank, die Logs direkt anzeigt, durchsucht und filtert.",
+    "When it is full, the oldest messages are moved to the archive (or deleted if the archive is off), even before the retention period ends.":
+        "Ist sie voll, werden die ältesten Nachrichten ins Archiv verschoben (oder gelöscht, wenn das Archiv aus ist) – auch vor Ablauf der Aufbewahrungsdauer.",
+    "The <b>archive</b> keeps older messages compressed (xz, about 35x smaller) instead of deleting them.":
+        "Das <b>Archiv</b> bewahrt ältere Nachrichten komprimiert auf (xz, etwa 35-mal kleiner), statt sie zu löschen.",
+    "To view them, choose an archive in the <b>Live data</b> selector next to the time range in Logs. Reception continues meanwhile.":
+        "Zum Ansehen in Logs neben dem Zeitraum in der Auswahl <b>Live-Daten</b> ein Archiv wählen. Der Empfang läuft dabei weiter.",
+    "When this budget is exceeded, the oldest archive file is deleted. 0 = off: old messages are deleted directly.":
+        "Wird dieses Limit überschritten, wird die älteste Archivdatei gelöscht. 0 = aus: Alte Nachrichten werden direkt gelöscht.",
+    "How logs are stored": "So werden Logs gespeichert",
+    "<b>Live data</b>: recent messages in a local database. Logs shows, searches and filters them directly.":
+        "<b>Live-Daten</b>: aktuelle Nachrichten in einer lokalen Datenbank. Logs zeigt, durchsucht und filtert sie direkt.",
+    "<b>Archive</b>: messages older than the retention period, or the oldest ones when the live data reaches its storage budget, are compressed (xz, about 35x smaller) into archive files instead of being deleted.":
+        "<b>Archiv</b>: Nachrichten, die älter als die Aufbewahrungsdauer sind – oder die ältesten, wenn die Live-Daten ihr Speicherlimit erreichen –, werden komprimiert (xz, etwa 35-mal kleiner) in Archivdateien verschoben statt gelöscht.",
+    "To view archived messages, choose an archive in the <b>Live data</b> selector next to the time range in Logs. It is loaded temporarily and can be searched and filtered like live data; reception continues meanwhile.":
+        "Zum Ansehen archivierter Nachrichten in Logs neben dem Zeitraum in der Auswahl <b>Live-Daten</b> ein Archiv wählen. Es wird vorübergehend geladen und lässt sich wie Live-Daten durchsuchen und filtern; der Empfang läuft dabei weiter.",
+    "When the archive reaches its budget, its oldest file is deleted. If the archive is off, old messages are deleted directly. Change these limits in Settings.":
+        "Erreicht das Archiv sein Limit, wird seine älteste Datei gelöscht. Ist das Archiv aus, werden alte Nachrichten direkt gelöscht. Die Limits lassen sich in den Einstellungen ändern.",
+    "<b>Clear view</b> only hides older messages; nothing is deleted.":
+        "<b>Ansicht leeren</b> blendet ältere Nachrichten nur aus; es wird nichts gelöscht.",
+    "Program": "Programm",
+    "How to use this program": "So benutzt man das Programm",
+    "Receiving messages": "Nachrichten empfangen",
+    "The Logs page": "Die Seite Logs",
+    "Search, filters and highlights": "Suche, Filter und Markierungen",
+    "Timeline": "Zeitstrahl",
+    "Inspector": "Inspektor",
+    "Analysis, import and export": "Analyse, Import und Export",
+    "Privacy, MCP and updates": "Datenschutz, MCP und Updates",
+    "The left sidebar switches pages. Logs is the everyday view. Analysis, Import, Export and Client validation keep their state while you switch. Settings, About and Quit are at the bottom.":
+        "Die linke Seitenleiste wechselt die Seiten. Logs ist die Alltagsansicht. Analyse, Import, Export und Clientprüfung behalten ihren Zustand beim Wechsel. Einstellungen, Über und Beenden stehen unten.",
+    "Hover a collapsed sidebar icon for its label. Closing the window minimizes to the tray and keeps receiving. Quit is a separate page: minimize, or stop receiving and exit.":
+        "Bei eingeklappter Seitenleiste zeigt ein Zeiger den Namen. Das Fenster schließen minimiert in den Infobereich und der Empfang läuft weiter. Beenden ist eine eigene Seite: minimieren, oder Empfang stoppen und beenden.",
+    "Nothing in the log view deletes messages. Filters, search, the time range and Clear view only change what is shown. Limits in Settings decide when old messages are archived or deleted.":
+        "In der Logansicht wird nichts gelöscht. Filter, Suche, Zeitraum und Ansicht leeren ändern nur, was sichtbar ist. Die Limits in den Einstellungen entscheiden, wann alte Nachrichten archiviert oder gelöscht werden.",
+    "Devices send syslog to this PC. UDP port 514 is on by default. TCP and TLS can be enabled in Settings. The status bar shows the address that is actually listening.":
+        "Geräte senden Syslog an diesen PC. UDP-Port 514 ist standardmäßig an. TCP und TLS lassen sich in den Einstellungen einschalten. Die Statusleiste zeigt die Adresse, die tatsächlich lauscht.",
+    "Receive in the sidebar starts or stops reception. Saved messages stay available either way. Start receiving automatically is optional in Settings.":
+        "Empfang in der Seitenleiste startet oder stoppt den Empfang. Gespeicherte Nachrichten bleiben in beiden Fällen verfügbar. Automatischer Start steht optional in den Einstellungen.",
+    "Closing the window does not stop reception. The program stays in the system tray. Use Quit to stop receiving and exit.":
+        "Das Fenster schließen stoppt den Empfang nicht. Das Programm bleibt im Infobereich. Beenden stoppt den Empfang und schließt das Programm.",
+    "UDP and plain TCP are unencrypted and unauthenticated. Use a trusted network, or TLS. Messages are ordered by the time they arrived here, not by the device clock. UDP can lose messages.":
+        "UDP und unverschlüsseltes TCP sind nicht verschlüsselt und nicht authentifiziert. Nur in vertrauenswürdigen Netzen verwenden, oder TLS. Nachrichten sind nach der Ankunftszeit hier sortiert, nicht nach der Geräteuhr. UDP kann Nachrichten verlieren.",
+    "If nothing arrives, click the Firewall indicator. Ports below 1024, such as 514, and adding firewall rules may need administrator rights. The executable is unsigned; SmartScreen may warn.":
+        "Kommt nichts an, den Firewall-Hinweis anklicken. Ports unter 1024, zum Beispiel 514, und das Anlegen von Firewallregeln können Administratorrechte brauchen. Die Programmdatei ist unsigniert; SmartScreen kann warnen.",
+    "The table lists received messages. Select a row to open the inspector. Right-click the header to show or hide columns. Ctrl+C copies the selection, Ctrl+A selects the loaded rows.":
+        "Die Tabelle listet empfangene Nachrichten. Eine Zeile wählen öffnet den Inspektor. Rechtsklick auf die Kopfzeile blendet Spalten ein oder aus. Strg+C kopiert die Auswahl, Strg+A markiert die geladenen Zeilen.",
+    "Autoscroll follows the newest messages. Scrolling into history turns autoscroll off; reception continues. A bar at the newest end offers Show newest (F5, once) and Enable autoscroll. Newest-at-top is the default; the table header settings can put the newest row at the bottom.":
+        "Autoscroll folgt den neuesten Nachrichten. In die Historie scrollen schaltet Autoscroll aus; der Empfang läuft weiter. Eine Leiste am neuesten Ende bietet Neueste anzeigen (F5, einmalig) und Autoscroll einschalten. Standard ist Neueste oben; in den Einstellungen der Tabellenkopfzeile können die neuesten Zeilen unten stehen.",
+    "Time range limits the table to a recent period or to From/To. Older messages stay stored.":
+        "Der Zeitraum begrenzt die Tabelle auf einen jüngeren Abschnitt oder auf Von/Bis. Ältere Nachrichten bleiben gespeichert.",
+    "Clear view (Ctrl+L) shows only messages received from now on. Nothing is deleted.":
+        "Ansicht leeren (Strg+L) zeigt nur Nachrichten ab jetzt. Es wird nichts gelöscht.",
+    "Live data, next to the time range, switches to an archive of older messages. The archive is loaded temporarily and can be filtered like live data. New messages are still stored in live data.":
+        "Live-Daten, neben dem Zeitraum, wechselt zu einem Archiv älterer Nachrichten. Das Archiv wird vorübergehend geladen und lässt sich wie Live-Daten filtern. Neue Nachrichten werden weiter in den Live-Daten gespeichert.",
+    "Search keeps the messages around each match, so context stays visible. Ctrl+F focuses search. Enter or F3 jumps to the next older match; Shift+F3 jumps to a newer one.":
+        "Die Suche lässt die Nachrichten um jeden Treffer herum stehen, damit der Zusammenhang sichtbar bleibt. Strg+F setzt den Fokus auf die Suche. Eingabe oder F3 springt zum nächsten älteren Treffer; Umschalt+F3 zu einem neueren.",
+    "Search, filter rules and highlights use the same toggles as VS Code: Aa matches case, ab matches a whole word, and .* treats the text as a regular expression. Alt+C, Alt+W and Alt+R toggle them in the focused field.":
+        "Suche, Filterregeln und Markierungen haben dieselben Schalter wie VS Code: Aa unterscheidet Groß/Klein, ab trifft nur ganze Wörter, und .* behandelt den Text als regulären Ausdruck. Alt+C, Alt+W und Alt+R schalten das im fokussierten Feld um.",
+    "Filters narrow by severity, facility, sender, application or text. Reset filters shows everything in the current time range again. Active filters do not remove stored messages.":
+        "Filter grenzen nach Schweregrad, Facility, Sender, Anwendung oder Text ein. Filter zurücksetzen zeigt wieder alles im aktuellen Zeitraum. Aktive Filter löschen keine gespeicherten Nachrichten.",
+    "Highlights color important text and can raise a desktop notification. Edit them from the highlight tool on the Logs page.":
+        "Markierungen färben wichtigen Text und können eine Desktop-Benachrichtigung auslösen. Bearbeiten lassen sie sich über das Markierungswerkzeug auf der Seite Logs.",
+    "The bar above the table shows when messages arrived and how severe they were. Click to jump to that time. Drag to zoom into a period; reset zoom returns to the full range.":
+        "Die Leiste über der Tabelle zeigt, wann Nachrichten ankamen und wie schwer sie waren. Ein Klick springt zu dieser Zeit. Ziehen zoomt in einen Abschnitt; Zoom zurücksetzen zeigt wieder den ganzen Bereich.",
+    "The timeline follows the current filters and time range. It does not change what is stored.":
+        "Der Zeitstrahl folgt den aktuellen Filtern und dem Zeitraum. Er ändert nicht, was gespeichert ist.",
+    "The inspector shows the selected message: severity, facility, sender, application, packet size, structured data and the full text. Raw data is the original packet.":
+        "Der Inspektor zeigt die gewählte Nachricht: Schweregrad, Facility, Sender, Anwendung, Paketgröße, strukturierte Daten und den vollständigen Text. Rohdaten sind das ursprüngliche Paket.",
+    "Statistics count how often that message occurred for the same sender and application, inside the active filters and time range. Identical text matches exactly. Pattern (regex) ignores numeric values and shows an editable regex. Similar (80 %) also counts messages whose words match at least 80 %.":
+        "Die Statistik zählt, wie oft diese Nachricht beim selben Sender und derselben Anwendung vorkam, innerhalb der aktiven Filter und des Zeitraums. Identischer Text trifft exakt. Muster (Regex) ignoriert Zahlen und zeigt einen bearbeitbaren Ausdruck. Ähnlich (80 %) zählt zusätzlich Nachrichten, deren Wörter zu mindestens 80 % übereinstimmen.",
+    "The layout icon beside Search hides the inspector or places it below or to the right. Drag the divider to resize it.":
+        "Das Layout-Symbol neben der Suche blendet den Inspektor aus oder setzt ihn unter oder rechts neben die Tabelle. Die Trennlinie lässt sich ziehen.",
+    "Analysis lists how often each message occurred in the current filters and time range: as exact text, with numbers ignored, or grouped by similar text (80 % by default).":
+        "Analyse listet, wie oft jede Nachricht in den aktuellen Filtern und im Zeitraum vorkam: als exakter Text, ohne Zahlen, oder nach ähnlichem Text gruppiert (standardmäßig 80 %).",
+    "Export writes CSV or JSONL, including one device's messages since its last reboot. The boot marker in Settings is the text used to detect that reboot.":
+        "Export schreibt CSV oder JSONL, auch die Nachrichten eines Geräts seit dem letzten Neustart. Die Startmarkierung in den Einstellungen ist der Text, an dem dieser Neustart erkannt wird.",
+    "Import reads exported CSV or JSONL, tab-separated device logs, or plain syslog text. Imported messages become part of the local database and follow the same retention rules.":
+        "Import liest exportiertes CSV oder JSONL, tabulatorgetrennte Gerätelogs oder einfachen Syslog-Text. Importierte Nachrichten werden Teil der lokalen Datenbank und folgen denselben Aufbewahrungsregeln.",
+    "Client validation runs guided UDP, TCP and TLS checks on a separate test port. It can optionally trigger Linux log messages over SSH. Export the results if you need them. This is a helper, not an official certification.":
+        "Die Clientprüfung führt geführte UDP-, TCP- und TLS-Tests auf einem eigenen Testport aus. Optional kann sie Linux-Logmeldungen per SSH auslösen. Die Ergebnisse lassen sich exportieren. Das ist eine Hilfe, keine offizielle Zertifizierung.",
+    "Live data is the local database Logs shows, searches and filters directly. The status bar shows its size as DB used / limit.":
+        "Live-Daten sind die lokale Datenbank, die Logs direkt anzeigt, durchsucht und filtert. Die Statusleiste zeigt ihre Größe als DB belegt / Limit.",
+    "Retention is how long messages stay in live data. The storage budget is the maximum size of that database. Whichever limit is reached first, the oldest messages leave live data.":
+        "Die Aufbewahrungsdauer legt fest, wie lange Nachrichten in den Live-Daten bleiben. Das Speicherlimit ist die maximale Größe dieser Datenbank. Welches Limit zuerst erreicht wird: die ältesten Nachrichten verlassen die Live-Daten.",
+    "The archive keeps those messages compressed (xz, about 35 times smaller) instead of deleting them. The status bar shows Archive used / limit. Choose an archive in the Live data selector next to the time range. Reception continues while an archive is shown.":
+        "Das Archiv behält diese Nachrichten komprimiert (xz, etwa 35-mal kleiner), statt sie zu löschen. Die Statusleiste zeigt Archiv belegt / Limit. Ein Archiv wählt man in der Auswahl Live-Daten neben dem Zeitraum. Während ein Archiv angezeigt wird, läuft der Empfang weiter.",
+    "When the archive is full, its oldest file is deleted. The status bar marks that with an hourglass. Set the archive budget to 0 to turn the archive off; old messages are then deleted directly.":
+        "Ist das Archiv voll, wird seine älteste Datei gelöscht. Die Statusleiste markiert das mit einer Sanduhr. Archivlimit 0 schaltet das Archiv aus; alte Nachrichten werden dann direkt gelöscht.",
+    "Clear view only hides older messages. It does not delete them and does not change these limits.":
+        "Ansicht leeren blendet ältere Nachrichten nur aus. Sie werden nicht gelöscht, und die Limits ändern sich nicht.",
+    "Logs and settings are stored locally under %LOCALAPPDATA%\\SyslogMonitor, unless you set another data directory. A new data directory is used after a restart. Upgrading keeps your data. The database is not encrypted.":
+        "Logs und Einstellungen liegen lokal unter %LOCALAPPDATA%\\SyslogMonitor, sofern kein anderes Datenverzeichnis gesetzt ist. Ein neues Datenverzeichnis gilt nach einem Neustart. Ein Update behält die Daten. Die Datenbank ist nicht verschlüsselt.",
+    "The MCP indicator is a read-only helper for AI assistants on this PC. Click it to copy the connection settings, or turn the server off in Settings. There is no password: other programs on this PC can read stored messages. Your AI tool may send queried text to an external provider.":
+        "Die MCP-Anzeige ist eine nur lesende Hilfe für KI-Assistenten auf diesem PC. Ein Klick kopiert die Verbindung, in den Einstellungen lässt sich der Server ausschalten. Es gibt kein Passwort: andere Programme auf diesem PC können gespeicherte Nachrichten lesen. Das KI-Werkzeug kann abgefragten Text an einen externen Anbieter senden.",
+    "A non-local MCP address makes those messages readable from the network. Leave it on 127.0.0.1 unless you intend that.":
+        "Eine nicht lokale MCP-Adresse macht diese Nachrichten aus dem Netzwerk lesbar. 127.0.0.1 stehen lassen, wenn das nicht gewollt ist.",
+    "Update check runs once at startup. A newer stable version appears as a status-bar link to the GitHub release. Nothing is downloaded or installed automatically.":
+        "Die Update-Prüfung läuft einmal beim Start. Eine neuere stabile Version erscheint als Link in der Statusleiste zur GitHub-Veröffentlichung. Es wird nichts automatisch heruntergeladen oder installiert.",
+    "Language, light or dark appearance, and zoom (Ctrl+plus, Ctrl+minus, Ctrl+0) are in Settings or the shortcuts. A language change applies after restart.":
+        "Sprache, helles oder dunkles Erscheinungsbild und Zoom (Strg+Plus, Strg+Minus, Strg+0) stehen in den Einstellungen oder bei den Tastenkürzeln. Eine Sprachänderung gilt nach einem Neustart.",
+    "<b>Live data (DB)</b> {used} of {limit}: the database Logs shows, searches and filters directly.":
+        "<b>Live-Daten (DB)</b> {used} von {limit}: die Datenbank, die Logs direkt anzeigt, durchsucht und filtert.",
+    "<b>Archive</b> {used} of {limit}: older messages, compressed. Choose one in the <b>Live data</b> selector next to the time range. Reception continues meanwhile.":
+        "<b>Archiv</b> {used} von {limit}: ältere Nachrichten, komprimiert. In der Auswahl <b>Live-Daten</b> neben dem Zeitraum eines wählen. Der Empfang läuft dabei weiter.",
+    "<b>Archive</b> is off ({used}). Messages past the retention period or storage budget are deleted instead of kept.":
+        "<b>Archiv</b> ist aus ({used}). Nachrichten jenseits von Aufbewahrungsdauer oder Speicherlimit werden gelöscht statt behalten.",
+    "The live database is over its storage budget. The oldest messages are being archived or deleted.":
+        "Die Live-Datenbank überschreitet ihr Speicherlimit. Die ältesten Nachrichten werden archiviert oder gelöscht.",
+    "The archive is almost full. Archived messages up to {time} will be deleted soon.":
+        "Das Archiv ist fast voll. Archivierte Nachrichten bis {time} werden bald gelöscht.",
+    "Open storage budget in Settings": "Speicherlimit in den Einstellungen öffnen",
+    "Open archive budget in Settings": "Archivlimit in den Einstellungen öffnen",
+    "All explanations": "Alle Erklärungen",
     "Archive": "Archiv",
     "The archive is almost full. Archived messages up to {time} will be deleted soon.\nIncrease the archive budget in Settings or export them to keep them.":
         "Das Archiv ist fast voll. Archivierte Nachrichten bis {time} werden bald gelöscht.\nZum Behalten das Archivlimit in den Einstellungen erhöhen oder die Nachrichten exportieren.",
@@ -510,6 +654,10 @@ GERMAN_TRANSLATIONS = {
     "equals": "ist gleich",
     "contains": "enthält",
     "Wide": "Breit",
+    "Oldest messages are archived (or deleted if the archive is off) when either the retention period or storage budget is exceeded, whichever comes first.":
+        "Ältere Nachrichten werden archiviert (bzw. gelöscht, wenn das Archiv aus ist), sobald Aufbewahrungsdauer oder Speicherlimit überschritten sind – je nachdem, was zuerst eintritt.",
+    "Port < 1024 (e.g. 514) and the Windows Firewall may require elevated permission.":
+        "Ports unter 1024 (z. B. 514) und die Windows-Firewall können erhöhte Rechte erfordern.",
     "Oldest messages are archived (or deleted if the archive is off) when either the retention period or storage budget is exceeded, whichever comes first.\nPort < 1024 (e.g. 514) and the Windows Firewall may require elevated permission.\nUDP and TCP are unencrypted and unauthenticated; use trusted networks or TLS.\nA changed data directory takes effect after restarting the application.":
         "Ältere Nachrichten werden archiviert (bzw. gelöscht, wenn das Archiv aus ist), sobald Aufbewahrungsdauer oder Speicherlimit überschritten sind – je nachdem, was zuerst eintritt.\nPorts unter 1024 (z. B. 514) und die Windows-Firewall können erhöhte Rechte erfordern.\nUDP und TCP sind unverschlüsselt und unauthentifiziert; nur in vertrauenswürdigen Netzwerken oder mit TLS verwenden.\nEin geändertes Datenverzeichnis wird nach einem Neustart verwendet.",
     "Local access requires no authentication. Other programs on this computer can also read stored messages.":
@@ -592,6 +740,9 @@ GERMAN_TRANSLATIONS = {
     "Info": "Info",
     "All": "Alle",
     "Reset zoom": "Zoom zurücksetzen",
+    "Interface zoom is {percent}. Click or press Ctrl+0 to reset.":
+        "Oberflächenzoom ist {percent}. Klicken oder Strg+0 setzt ihn zurück.",
+    "Interface zoom {percent}": "Oberflächenzoom {percent}",
     "Live: automatically show the newest messages.\nOff: pause the view; receiving and storage continue.":
         "Live: Neueste Nachrichten automatisch anzeigen.\nAus: Ansicht anhalten; Empfang und Speicherung laufen weiter.",
     "Start/stop the enabled UDP, TCP and TLS listeners": "Aktivierte UDP-, TCP- und TLS-Empfänger starten/stoppen",

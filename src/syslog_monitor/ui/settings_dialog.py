@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from html import escape
+
 from PySide6.QtCore import Qt, QTimer, Signal
 
 from PySide6.QtWidgets import (
@@ -13,7 +15,19 @@ from PySide6.QtWidgets import (
 from syslog_monitor.config import MAX_RETENTION_DAYS, MIN_STORAGE_MB, Settings
 from syslog_monitor.i18n import LANGUAGES, tr
 from syslog_monitor.receiver import TlsConfigError, create_tls_context
+from syslog_monitor.ui.guide import HELP_STORAGE as STORAGE_HELP_LINK
+from syslog_monitor.ui.info_button import InfoButton
 from syslog_monitor.ui.palette import status_color
+
+
+def _with_info(parent: QWidget, field: QWidget, text: str, *, hug: bool = False) -> QHBoxLayout:
+    """Field plus an (i) whose popup is ``text``. ``hug`` keeps the (i) next to a checkbox."""
+    row = QHBoxLayout()
+    row.addWidget(field, 0 if hug else 1)
+    row.addWidget(InfoButton("<p>" + escape(text) + "</p>", parent))
+    if hug:
+        row.addStretch(1)
+    return row
 
 
 SETTING_SEARCH_TARGETS = {
@@ -44,6 +58,7 @@ SETTING_SEARCH_TARGETS = {
 
 class SettingsDialog(QDialog):
     applied = Signal(object)
+    help_requested = Signal(str)  # link target, e.g. STORAGE_HELP_LINK
 
     def __init__(self, settings: Settings, parent: QWidget | None = None, *, embedded: bool = False) -> None:
         super().__init__(parent)
@@ -102,16 +117,44 @@ class SettingsDialog(QDialog):
                                        suffix=" MiB", singleStep=512)
         self.archive_budget.setSpecialValueText(tr("Off – delete old messages"))
         self.archive_budget.setToolTip(
-            tr("Messages beyond the retention period or storage budget are compressed (gzip, about "
-               "20x smaller) into archive files instead of being deleted.\n"
+            tr("Messages beyond the retention period or storage budget are compressed (xz, about "
+               "35x smaller) into archive files instead of being deleted.\n"
                "The oldest archive file is deleted when this budget is exceeded. 0 = off."))
+        more = f'<p><a href="{STORAGE_HELP_LINK}">{tr("More about storage and the archive…")}</a></p>'
+        self.storage_info = {
+            "retention": InfoButton(
+                "<p>" + tr("How long messages stay in the <b>live data</b> (shown in Logs). Older "
+                           "messages are moved to the archive, or deleted if the archive is off.") + "</p><p>"
+                + tr("Oldest messages are archived (or deleted if the archive is off) when either the "
+                     "retention period or storage budget is exceeded, whichever comes first.") + "</p>"
+                + more, self),
+            "budget": InfoButton(
+                "<p>" + tr("Maximum size of the <b>live data</b>: the database that Logs shows, searches "
+                           "and filters directly.") + "</p><p>"
+                + tr("When it is full, the oldest messages are moved to the archive (or deleted if "
+                     "the archive is off), even before the retention period ends.") + "</p>" + more,
+                self),
+            "archive_budget": InfoButton(
+                "<p>" + tr("The <b>archive</b> keeps older messages compressed (xz, about 35x smaller) "
+                           "instead of deleting them.") + "</p><p>"
+                + tr("To view them, choose an archive in the <b>Live data</b> selector next to the "
+                     "time range in Logs. Reception continues meanwhile.") + "</p><p>"
+                + tr("When this budget is exceeded, the oldest archive file is deleted. "
+                     "0 = off: old messages are deleted directly.") + "</p>" + more,
+                self),
+        }
+        for button in self.storage_info.values():
+            button.link_activated.connect(self.help_requested)
         self.data_dir = QLineEdit(settings.data_dir)
         self.data_dir.setPlaceholderText(tr("Default (%LOCALAPPDATA%\\SyslogMonitor\\data)"))
         browse = QPushButton(tr("Browse…"))
         browse.clicked.connect(self._browse)
         dir_row = QHBoxLayout()
-        dir_row.addWidget(self.data_dir)
+        dir_row.addWidget(self.data_dir, 1)
         dir_row.addWidget(browse)
+        dir_row.addWidget(InfoButton(
+            "<p>" + escape(tr("A changed data directory takes effect after restarting the application."))
+            + "</p>", self))
         self.autostart = QCheckBox(tr(SETTING_SEARCH_TARGETS["autostart"][0]))
         self.autostart.setChecked(settings.autostart_listener)
 
@@ -125,25 +168,32 @@ class SettingsDialog(QDialog):
         for code, label in LANGUAGES.items():
             self.language.addItem(label, code)
         self.language.setCurrentIndex(self.language.findData(settings.language))
-        form.addRow(tr(SETTING_SEARCH_TARGETS["language"][0]), self.language)
+        form.addRow(tr(SETTING_SEARCH_TARGETS["language"][0]), _with_info(
+            self, self.language, tr("Language changes take effect after restarting the application.")))
         self.update_check = QCheckBox(tr(SETTING_SEARCH_TARGETS["update_check"][0]))
         self.update_check.setChecked(settings.update_check_enabled)
         self.update_check.setToolTip(tr("Checks GitHub once at startup. No popups or automatic downloads."))
         form.addRow("", self.update_check)
         form.addRow(tr(SETTING_SEARCH_TARGETS["host"][0]), self.host)
-        form.addRow("", self.udp_enabled)
-        form.addRow(tr(SETTING_SEARCH_TARGETS["port"][0]), self.port)
-        form.addRow("", self.tcp_enabled)
-        form.addRow(tr(SETTING_SEARCH_TARGETS["tcp_port"][0]), self.tcp_port)
+        unencrypted = tr("UDP and TCP are unencrypted and unauthenticated; use trusted networks or TLS.")
+        privileged_port = tr(
+            "Port < 1024 (e.g. 514) and the Windows Firewall may require elevated permission.")
+        form.addRow("", _with_info(self, self.udp_enabled, unencrypted, hug=True))
+        form.addRow(tr(SETTING_SEARCH_TARGETS["port"][0]), _with_info(self, self.port, privileged_port))
+        form.addRow("", _with_info(self, self.tcp_enabled, unencrypted, hug=True))
+        form.addRow(tr(SETTING_SEARCH_TARGETS["tcp_port"][0]), _with_info(self, self.tcp_port, privileged_port))
         form.addRow("", self.tls_enabled)
-        form.addRow(tr(SETTING_SEARCH_TARGETS["tls_port"][0]), self.tls_port)
+        form.addRow(tr(SETTING_SEARCH_TARGETS["tls_port"][0]), _with_info(self, self.tls_port, privileged_port))
         form.addRow(tr(SETTING_SEARCH_TARGETS["tls_cert"][0]), tls_rows[0])
         form.addRow(tr(SETTING_SEARCH_TARGETS["tls_key"][0]), tls_rows[1])
         form.addRow(tr(SETTING_SEARCH_TARGETS["tls_ca"][0]), tls_rows[2])
         form.addRow("", self.create_certificates_button)
-        form.addRow(tr(SETTING_SEARCH_TARGETS["retention"][0]), self.retention)
-        form.addRow(tr(SETTING_SEARCH_TARGETS["budget"][0]), self.budget)
-        form.addRow(tr(SETTING_SEARCH_TARGETS["archive_budget"][0]), self.archive_budget)
+        for key, widget in (("retention", self.retention), ("budget", self.budget),
+                            ("archive_budget", self.archive_budget)):
+            row = QHBoxLayout()
+            row.addWidget(widget, 1)
+            row.addWidget(self.storage_info[key])
+            form.addRow(tr(SETTING_SEARCH_TARGETS[key][0]), row)
         form.addRow(tr(SETTING_SEARCH_TARGETS["data_dir"][0]), dir_row)
         form.addRow("", self.autostart)
 
@@ -171,14 +221,6 @@ class SettingsDialog(QDialog):
         form.addRow(tr(SETTING_SEARCH_TARGETS["mcp_port"][0]), self.mcp_port)
         form.addRow(tr(SETTING_SEARCH_TARGETS["boot_marker"][0]), self.boot_marker)
 
-        hint = QLabel(
-            tr("Oldest messages are archived (or deleted if the archive is off) when either the "
-            "retention period or storage budget is exceeded, whichever comes first.\n"
-            "Port < 1024 (e.g. 514) and the Windows Firewall may require elevated permission.\n"
-            "UDP and TCP are unencrypted and unauthenticated; use trusted networks or TLS.\n"
-            "A changed data directory takes effect after restarting the application."))
-        hint.setText(hint.text() + "\n" + tr("Language changes take effect after restarting the application."))
-        hint.setWordWrap(True)
         self.error_label = QLabel(styleSheet=f"color: {status_color('#b00020')}")
         self.error_label.setWordWrap(True)
 
@@ -192,7 +234,6 @@ class SettingsDialog(QDialog):
 
         layout = QVBoxLayout(self)
         layout.addLayout(form)
-        layout.addWidget(hint)
         layout.addWidget(self.error_label)
         layout.addWidget(buttons)
         self._search_widgets: dict[str, QWidget] = {

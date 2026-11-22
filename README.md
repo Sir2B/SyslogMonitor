@@ -79,6 +79,16 @@ shown as a small status-bar link, without popups or automatic downloads. The lin
 opens the official GitHub release page. Disable this in **Settings** if desired.
 **Settings**, **About**, reception and **Quit** are at the bottom. Expand the sidebar
 to see titles, or collapse it to a narrow icon rail; hover an icon for its label.
+The window has a slim bar above the pages (drag to move). Minimize, maximize and close
+sit on the right, with the inspector-layout icon just to their left, in the same line style.
+The program icon is at the top of the sidebar. Close still hides to the tray when the tray is enabled.
+The layout menu also lets you hide or show the minimap without hiding the time or source controls.
+**Autoscroll** status sits at the left of the status bar, including under the sidebar.
+Every status indicator opens the same explanation popup. Autoscroll can be switched
+on or off there; reception has its own independent start/stop control. The reception
+rate is averaged since the previous status update. Its popup shows received/stored
+totals since program start and the current write queue; these are independent of filters
+and the selected time range.
 Pages keep their state and running jobs while you switch. The app always starts in Logs.
 **Quit** opens a page where you can minimize and keep receiving or quit completely.
 
@@ -100,7 +110,7 @@ Pages keep their state and running jobs while you switch. The app always starts 
 | **F5** | Go to the latest matching messages |
 | **Ctrl+C**, **Ctrl+A** | Copy selected / select all loaded rows |
 | **Ctrl+L** | Clear the view |
-| **Ctrl++ / Ctrl+-**, **Ctrl+mouse wheel** | Zoom the interface |
+| **Ctrl++ / Ctrl+-**, **Ctrl+mouse wheel** | Zoom the interface. While zoomed, the status bar keeps a magnifier and the percentage until reset. |
 | **Ctrl+0** | Reset interface zoom |
 | **Ctrl+Q** | Quit |
 
@@ -114,7 +124,12 @@ By default, logs are kept for **30 days** in a **2 GiB live database**. Older me
 are moved into a compressed **archive (4 GiB)** instead of being deleted; xz makes them
 about 35 times smaller. Choose an archive in the **Live data** selector next to the time range to view it.
 Change these limits in **Settings**; the oldest archive file is deleted when the archive
-is full (or messages are deleted directly if the archive is off).
+is full (or messages are deleted directly if the archive is off). Click the status-bar
+**DB / Archive** percentages for exact sizes and a short explanation with links to these settings and to **About**.
+**About** lists topics on the left — receiving, the log view, search, the timeline, storage and
+the other pages — and shows one explanation at a time.
+In **Settings**, the (i) beside an option explains that option (ports and the firewall,
+unencrypted UDP/TCP, and changes that apply after a restart).
 Upgrading preserves your data and settings.
 
 - UDP and plain TCP are **unencrypted and unauthenticated**. Use trusted networks

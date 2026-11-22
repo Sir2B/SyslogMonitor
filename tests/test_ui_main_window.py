@@ -2,7 +2,7 @@
 
 import time
 import pytest
-from PySide6.QtCore import QAbstractAnimation, QPoint, QSettings, Qt
+from PySide6.QtCore import QAbstractAnimation, QPoint, QRect, QSettings, Qt
 from PySide6.QtWidgets import QApplication
 from syslog_monitor.query import FilterRule, HighlightRule
 from ui_test_helpers import send
@@ -305,7 +305,79 @@ def test_client_checks_dialog_keeps_normal_receiver_unchanged(qtbot, window):
     qtbot.waitUntil(lambda: window.model.rowCount() == 1)
 
 
+@pytest.mark.parametrize("scale", [1.0, 1.5])
+def test_expanded_navigation_has_more_space_between_icon_and_text(qtbot, scale):
+    from PySide6.QtGui import QColor, QIcon, QPixmap
+    from syslog_monitor.ui.navigation import NavigationButton
+
+    button = NavigationButton()
+    qtbot.addWidget(button)
+    font = button.font()
+    font.setPointSizeF(font.pointSizeF() * scale)
+    button.setFont(font)
+    button.expanded = True
+    button.update_icon_size()
+    button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+    button.setText("Test")
+    pixmap = QPixmap(button.iconSize())
+    pixmap.fill(QColor("red"))
+    button.setIcon(QIcon(pixmap))
+    button.setStyleSheet("QToolButton { border: none; background: white; color: black; padding: 0px; }")
+    button.resize(button.sizeHint())
+    button.show()
+    image = button.grab().toImage()
+    red = []
+    text = []
+    for y in range(image.height()):
+        for x in range(image.width()):
+            color = image.pixelColor(x, y)
+            if color.red() > 200 and color.green() < 30 and color.blue() < 30:
+                red.append(x)
+            elif max(color.red(), color.green(), color.blue()) < 100:
+                text.append(x)
+    assert red and text
+    expected = round(8 * button.fontMetrics().height() / button._base_height)
+    assert min(text) - max(red) - 1 >= expected
+
+
+@pytest.mark.parametrize("expanded", [False, True])
+@pytest.mark.parametrize("name", ["app", "logs", "toggle"])
+def test_navigation_alignment_matches_sidebar_mode(qtbot, window, expanded, name):
+    from PySide6.QtGui import QColor, QIcon, QPixmap
+
+    rail = window.sidebar
+    rail.set_expanded(expanded)
+    rail.finish_transition()
+    rail.setFixedWidth(300)
+    button = rail.mark if name == "app" else rail.toggle if name == "toggle" else rail.buttons[name]
+    button.setStyleSheet("QToolButton { border: none; background: white; color: black; padding: 0px; }")
+    pixmap = QPixmap(button.iconSize())
+    pixmap.fill(QColor("red"))
+    button.setIcon(QIcon(pixmap))
+    QApplication.processEvents()
+    image = button.grab().toImage()
+    red = [
+        x for y in range(image.height()) for x in range(image.width())
+        if image.pixelColor(x, y) == QColor("red")]
+    assert red
+    expected = (round(8 * button.fontMetrics().height() / button._base_height)
+                if expanded else (button.width() - button.iconSize().width()) // 2)
+    assert min(red) == expected
+    if expanded:
+        text = [
+            x for y in range(image.height()) for x in range(image.width())
+            if image.pixelColor(x, y) == QColor("black")]
+        assert text
+        expected_text = expected + button.iconSize().width() + expected
+        assert expected_text <= min(text) < expected_text + button.fontMetrics().height() / 2
+
+
 def test_sidebar_navigation_is_compact_expandable_and_stateful(qtbot, window):
+    from syslog_monitor.ui.icons import app_pixmap
+
+    expected_icon = app_pixmap().toImage()
+    assert window.windowIcon().pixmap(64).toImage() == expected_icon
+    assert window.sidebar.mark.icon().pixmap(64).toImage() == expected_icon
     assert window.current_page == "logs"
     assert list(window.sidebar.buttons) == [
         "search", "logs", "analysis", "import", "export", "validation", "receive", "settings", "about",
@@ -314,10 +386,18 @@ def test_sidebar_navigation_is_compact_expandable_and_stateful(qtbot, window):
     compact_icon = window.sidebar.buttons["logs"].iconSize()
     assert all(not button.icon().isNull() for button in window.sidebar.buttons.values())
     assert window.sidebar.buttons["logs"].toolButtonStyle() == Qt.ToolButtonIconOnly
+    assert window.sidebar.mark.toolButtonStyle() == Qt.ToolButtonIconOnly
+    assert window.sidebar.mark.iconSize().width() >= 2 * compact_icon.width()
+    assert window.sidebar.mark.height() >= window.sidebar.mark.iconSize().height() + 16
+    assert window.sidebar.mark.geometry().x() == window.sidebar.buttons["logs"].geometry().x()
+    assert window.sidebar.mark.width() == window.sidebar.buttons["logs"].width()
     qtbot.mouseClick(window.sidebar.toggle, Qt.LeftButton)
     qtbot.waitUntil(lambda: window.sidebar.width() > collapsed_width)
     assert window.sidebar.buttons["logs"].iconSize().width() > compact_icon.width()
     assert window.sidebar.buttons["logs"].toolButtonStyle() == Qt.ToolButtonTextBesideIcon
+    assert window.sidebar.mark.text() == "Syslog Monitor"
+    assert window.sidebar.mark.toolButtonStyle() == Qt.ToolButtonTextBesideIcon
+    assert window.sidebar.mark.iconSize().width() >= 1.5 * window.sidebar.buttons["logs"].iconSize().width()
     assert all(button.accessibleName() and button.toolTip()
                for button in window.sidebar.buttons.values())
     window._save_ui_state()
@@ -346,6 +426,8 @@ def test_sidebar_stays_expanded_across_zoom_and_page_creation(qtbot, window):
         window.show_page("about")
         qtbot.waitUntil(lambda: rail.width() > expanded_width)
         assert rail.buttons["logs"].iconSize().width() > 26
+        assert rail.mark.iconSize().width() >= 1.5 * rail.buttons["logs"].iconSize().width()
+        assert rail.mark.height() >= rail.mark.iconSize().height() + 24
         rail.set_expanded(False)
         qtbot.waitUntil(lambda: rail.width() < expanded_width)
         window.show_page("settings")
@@ -387,9 +469,21 @@ def test_about_and_settings_use_compact_top_left_content(qtbot, window):
     about = window._pages["about"].findChild(AboutDialog)
     qtbot.waitUntil(lambda: about.isVisible())
     QApplication.processEvents()
-    assert about.width() <= 640
-    assert about.height() < window.pages.height() / 2
+    assert about.width() > 640
+    assert about.nav.count() == 10
+    assert about.nav.item(0).text() == "Program"
+    assert not window.storage_info.isVisible()
+    about.show_section("storage")
+    QApplication.processEvents()
+    label = about.storage_label
+    assert label.isVisible()
+    assert label.width() > 200
+    assert label.height() + 4 >= label.heightForWidth(label.width())
+    assert "How to use this program" in about.sections["overview"].text()
+    assert "Receiving messages" in about.sections["receiving"].text()
     assert about.pos().x() == 0 and about.pos().y() == 0
+    about.show_section("program")
+    QApplication.processEvents()
     assert about.details_label.geometry().top() - about.version_label.geometry().bottom() < 30
     window.show_page("settings")
     settings = window._settings_page
@@ -398,6 +492,25 @@ def test_about_and_settings_use_compact_top_left_content(qtbot, window):
     assert settings.pos().x() == 0 and settings.pos().y() == 0
     assert settings.height() < settings.parentWidget().height()
 
+
+def test_storage_info_link_opens_storage_help_on_about_page(qtbot, window):
+    from syslog_monitor.ui.about_dialog import AboutDialog
+    from syslog_monitor.ui.settings_dialog import STORAGE_HELP_LINK
+
+    window.show_page("settings")
+    info = window._settings_page.storage_info["archive_budget"]
+    info.click()
+    assert info.popup.isVisible() and STORAGE_HELP_LINK in info.label.text()
+
+    info.label.linkActivated.emit(STORAGE_HELP_LINK)
+    assert not info.popup.isVisible()
+    assert window.current_page == "about"
+    about = window._pages["about"].findChild(AboutDialog)
+    assert "Archive" in about.storage_label.text()
+
+    window.storage_info.link_activated.emit("settings:budget")
+    assert window.current_page == "settings"
+    assert window._settings_page._search_highlight is window._settings_page.budget
 
 @pytest.mark.parametrize("name", ["export", "validation"])
 def test_export_and_validation_use_bounded_top_left_content(window, name):
@@ -505,7 +618,8 @@ def test_time_controls_are_grouped_with_minimap(qtbot, window):
     assert window.filter_section.geometry().right() < window.highlight_section.geometry().left()
     assert window.filters_scroll.parent() is window.filter_section.panel
     assert window.search_text.parent() is window.search_section
-    assert window.rules_splitter.geometry().bottom() < section.geometry().top()
+    assert window.rules_splitter.mapTo(window, window.rules_splitter.rect().bottomLeft()).y() < (
+        section.mapTo(window, section.rect().topLeft()).y())
     assert window.splitter.width() >= window.rules_splitter.width()
     assert window.mode_label.parentWidget() is window.statusBar()
     assert window.rules_splitter.handleWidth() == 6
@@ -603,6 +717,16 @@ def test_new_rule_close_buttons_are_visible_in_main_window(qtbot, window, existi
             row.editor.geometry(), panel.height(), viewport.height(), button.geometry())
         qtbot.mouseClick(button, Qt.LeftButton)
         assert panel._editors.isHidden()
+
+
+def test_rule_editor_remains_visible_with_horizontal_scrollbar(qtbot, window):
+    scroll = window.filters_scroll
+    scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOn)
+    window.filter_bar.add_rule_button.click()
+    row = window.filter_bar.rule_rows[-1]
+    qtbot.waitUntil(lambda: not window._rules_height_timer.isActive())
+    qtbot.waitUntil(lambda: scroll.viewport().rect().contains(
+        QRect(row.value.mapTo(scroll.viewport(), QPoint()), row.value.size())))
 
 
 def test_close_without_tray_quits_and_saves_state(qtbot, window, tmp_path):
@@ -765,18 +889,87 @@ def test_time_diff_format_menu_and_persistence(qtbot, window):
     assert "Invalid TimeDiff format" in window.statusBar().currentMessage()
 
 
+def test_zoomed_sidebar_does_not_cover_autoscroll_status(qtbot, window):
+    window.resize(1400, 800)
+    window.sidebar.set_expanded(True)
+    qtbot.waitUntil(lambda: window.sidebar.width_animation.state() == QAbstractAnimation.Stopped)
+    window.zoom_controller.set_zoom(1.6)
+    QApplication.processEvents()
+    qtbot.waitUntil(lambda: window.sidebar.width_animation.state() == QAbstractAnimation.Stopped)
+    QApplication.processEvents()
+
+    mode_pos = window.mode_label.mapTo(window, window.mode_label.rect().topLeft())
+    assert mode_pos.x() < 24
+    assert mode_pos.x() < window.sidebar.width() - 20
+    assert window.statusBar().contentsMargins().left() < 16
+    quit_button = window.sidebar.buttons["quit"]
+    mode_rect = QRect(mode_pos, window.mode_label.size())
+    local = QRect(quit_button.mapFrom(window, mode_rect.topLeft()), mode_rect.size())
+    assert not quit_button.visibleRegion().intersects(local)
+    window.zoom_controller.set_zoom(1.0)
+
+
+def test_custom_title_bar_replaces_the_windows_caption(qtbot, window, monkeypatch):
+    from syslog_monitor.ui.window_chrome import HTCAPTION, caption_hit
+
+    assert window.windowFlags() & Qt.FramelessWindowHint
+    bar = window.title_bar
+    assert window.sidebar.mapTo(window, QPoint(0, 0)).y() <= 1
+    assert bar.mapTo(window, QPoint(0, 0)).x() >= window.sidebar.width() - 2
+    assert bar.minimize_button.x() < bar.close_button.x()
+    assert bar.maximize_button.x() < bar.close_button.x()
+    assert window._tools_inspector_button.parentWidget() is bar
+    assert window._tools_inspector_button.x() < bar.minimize_button.x()
+    assert not window.sidebar.mark.icon().isNull()
+    assert window.sidebar.mark.mapTo(window, QPoint(0, 0)).x() < window.sidebar.width()
+    assert window.tools_group.parentWidget() is bar
+    assert window.filter_section.mapTo(bar, QPoint(0, 0)).x() >= 12
+    for section in (window.filter_section, window.highlight_section, window.search_section):
+        assert section.mapTo(bar, QPoint()).y() == bar.minimize_button.y() + 2
+    assert window.title_bar.layout().contentsMargins().top() >= 2
+    assert window.filter_section.mapTo(window, QPoint(0, 0)).y() >= 2
+    assert window.filter_section.mapTo(window, QPoint(0, 0)).y() < bar.minimize_button.height()
+    closed = []
+    monkeypatch.setattr(window, "close", lambda: closed.append(True) or True)
+    bar.close_button.click()
+    assert closed == [True]
+    assert caption_hit(window, bar.drag_gutter.mapTo(window, bar.drag_gutter.rect().center())) == HTCAPTION
+    assert caption_hit(window, bar.close_button.mapTo(window, bar.close_button.rect().center())) is None
+    bar.minimize_button.click()
+    qtbot.waitUntil(window.isMinimized)
+    window.show_and_raise()
+    from syslog_monitor.ui.window_chrome import _maximized_inset
+
+    window.showMaximized()
+    qtbot.waitUntil(window.isMaximized)
+    inset = _maximized_inset()
+    margins = window.contentsMargins()
+    assert (margins.left(), margins.top(), margins.right(), margins.bottom()) == (inset, inset, inset, inset)
+    assert window.sidebar.mapTo(window, QPoint(0, 0)).x() >= inset
+    assert window.statusBar().mapTo(window, QPoint(0, window.statusBar().height())).y() <= window.height() - inset
+    window.showNormal()
+    qtbot.waitUntil(lambda: not window.isMaximized())
+    restored = window.contentsMargins()
+    assert (restored.left(), restored.top(), restored.right(), restored.bottom()) == (0, 0, 0, 0)
+
+
 def test_zoom_shortcuts_and_factor_are_saved(qtbot, window):
     assert window.zoom_controller.factor == 1.0
     window.zoom_in_action.trigger()
     assert window.zoom_controller.factor == 1.1
+    assert window.zoom_label.isVisible()
+    assert window.zoom_label.text() == "110%"
+    assert not window.zoom_label.icon().isNull()
     assert "<br>" not in window.counter_label.text()
     assert "Live:" in window.counter_label.toolTip()
     window._save_ui_state()
     window.zoom_reset_action.trigger()
     assert window.zoom_controller.factor == 1.0
+    assert not window.zoom_label.isVisible()
     window._ui_state.setValue("zoom", 1.1)
     window._restore_ui_state()
     assert window.zoom_controller.factor == 1.1
+    assert window.zoom_label.isVisible() and window.zoom_label.text() == "110%"
     window.zoom_reset_action.trigger()
     assert window.zoom_controller.factor == 1.0
 

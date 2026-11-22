@@ -67,6 +67,30 @@ def test_inspector_visibility_and_bottom_layout_restore(window):
     assert window.splitter.orientation() == Qt.Vertical
 
 
+def test_message_context_menu_opens_inspector_for_clicked_row(qtbot, window):
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QApplication
+
+    send(window, "<14>first context message", "<14>second context message")
+    qtbot.waitUntil(lambda: window.model.rowCount() == 2)
+    window.inspector_action.setChecked(False)
+    target = window.model.index(1, 6)
+    expected = window.model.row_at(1).message
+    opened = []
+
+    def choose_inspector():
+        menu = QApplication.activePopupWidget()
+        opened.append(window.show_inspector_action in menu.actions())
+        window.show_inspector_action.trigger()
+        menu.close()
+
+    QTimer.singleShot(100, choose_inspector)
+    window.table.customContextMenuRequested.emit(window.table.visualRect(target).center())
+    assert opened == [True]
+    assert window.inspector_action.isChecked() and window.inspector.isVisible()
+    qtbot.waitUntil(lambda: expected in window.details.toPlainText())
+
+
 def test_inspector_layout_menu_and_restore(qtbot, window):
     from PySide6.QtCore import QTimer
     from PySide6.QtWidgets import QBoxLayout
@@ -75,15 +99,29 @@ def test_inspector_layout_menu_and_restore(qtbot, window):
     qtbot.waitUntil(lambda: window.width() >= 1400)
     button = window._tools_inspector_button
     assert not button.icon().isNull() and button.accessibleName() and button.toolTip()
-    assert button.iconSize().width() == 24
+    assert button.parentWidget() is window.title_bar
+    assert button.iconSize().width() == window.title_bar.close_button.iconSize().width()
+    assert button.iconSize().width() >= 18
+    before = button.iconSize().width()
+    assert before >= 16
     window.zoom_controller.set_zoom(1.5)
-    qtbot.waitUntil(lambda: button.iconSize().width() > 24)
+    qtbot.waitUntil(lambda: button.iconSize().width() > before)
     window.zoom_controller.set_zoom(1.0)
     opened = []
     button.menu().aboutToShow.connect(lambda: opened.append(True))
     QTimer.singleShot(100, button.menu().close)
     qtbot.mouseClick(button, Qt.LeftButton)
     assert opened and window.inspector_position_actions["bottom"].isChecked()
+    assert window.minimap_action.isChecked()
+    window.minimap_action.trigger()
+    assert window.minimap.isHidden() and window.minimap_range_label.isHidden()
+    assert window.range_combo.isVisible() and window.source_selector.isVisible()
+    window._save_ui_state()
+    window.minimap_action.trigger()
+    assert not window.minimap.isHidden()
+    window._restore_ui_state()
+    assert not window.minimap_action.isChecked() and window.minimap.isHidden()
+    window.minimap_action.trigger()
 
     send(window, "<14>layout test")
     qtbot.waitUntil(lambda: window.model.rowCount() == 1)

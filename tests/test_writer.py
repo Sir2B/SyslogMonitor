@@ -110,6 +110,7 @@ def test_policy_change_triggers_maintenance_and_usage_flag():
 def test_usage_is_reported_before_slow_first_maintenance_and_warns_near_archive_budget():
     import threading as _t
     from syslog_monitor.ui import status_text
+    from syslog_monitor.ui.formatting import format_ts
 
     release = _t.Event()
 
@@ -133,6 +134,9 @@ def test_usage_is_reported_before_slow_first_maintenance_and_warns_near_archive_
         assert snap.storage_bytes == 1000 and snap.archive_expiring_ms == BASE
         assert "⏳" in status_text.storage(snap, 2**30, 1000)
         assert status_text.storage_tooltip(snap)
+        explanation = status_text.storage_explanation(snap, 2**30, 1000)
+        assert "settings:budget" in explanation and "settings:archive_budget" in explanation
+        assert "help:storage" in explanation and format_ts(BASE)[:16] in explanation
     finally:
         release.set()
         writer.stop()
