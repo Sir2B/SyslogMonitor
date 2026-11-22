@@ -55,6 +55,8 @@ GERMAN_TRANSLATIONS = {
     "{start} – {end} · per {bucket}": "{start} – {end} · pro {bucket}",
     "Regex: {regex}": "Regex: {regex}",
     "Message inspector": "Nachrichteninspektor",
+    "Show 1 more active entry": "1 weiteren aktiven Eintrag anzeigen",
+    "Show {count} more active entries": "{count} weitere aktive Einträge anzeigen",
     "Inspector layout": "Inspektor-Layout",
     "Inspector below": "Inspektor unten",
     "Inspector on the right": "Inspektor rechts",

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPalette
 from PySide6.QtWidgets import (
     QApplication, QHBoxLayout, QLabel, QPushButton, QStyle, QStyledItemDelegate,
@@ -150,19 +150,27 @@ class EventTable(QTableView):
         self.banner.hide()
         self._banner_visible = False
         header = self.horizontalHeader()
+        header.setMinimumHeight(32)
         self.header_settings = QToolButton(header)
+        self._header_icon_font_height = self.header_settings.fontMetrics().height()
+        self.header_settings.setIconSize(QSize(24, 24))
         self.header_settings.setAutoRaise(True)
         self.header_settings.setPopupMode(QToolButton.InstantPopup)
         self.header_settings.setIcon(navigation_icon("settings", self.palette()))
         self.header_settings.setToolTip(tr("Table settings and columns"))
         self.header_settings.setAccessibleName(tr("Table settings and columns"))
         header.installEventFilter(self)
+        self.header_settings.installEventFilter(self)
         self.setShowGrid(False)
         self.setItemDelegate(EventCellDelegate(self))
         self.setItemDelegateForColumn(1, SeverityBadgeDelegate(self))
 
     def eventFilter(self, watched, event) -> bool:
         if watched is self.horizontalHeader() and event.type() == QEvent.Resize and hasattr(self, "header_settings"):
+            self._position_header_settings()
+        elif watched is getattr(self, "header_settings", None) and event.type() == QEvent.FontChange:
+            size = round(24 * self.header_settings.fontMetrics().height() / self._header_icon_font_height)
+            self.header_settings.setIconSize(QSize(size, size))
             self._position_header_settings()
         return super().eventFilter(watched, event)
 

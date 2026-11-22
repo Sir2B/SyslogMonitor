@@ -1,10 +1,22 @@
 """Searchable application actions, shared with menus and navigation."""
 
-from PySide6.QtCore import QEvent, Qt
-from PySide6.QtGui import QAction
-from PySide6.QtWidgets import QDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QVBoxLayout, QWidget
+from PySide6.QtCore import QEvent, QSize, Qt
+from PySide6.QtGui import QAction, QIcon, QPixmap
+from PySide6.QtWidgets import (
+    QDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QStyledItemDelegate, QVBoxLayout, QWidget,
+)
 
 from syslog_monitor.i18n import tr
+
+
+class _SearchResultDelegate(QStyledItemDelegate):
+    def __init__(self, view: QListWidget) -> None:
+        super().__init__(view)
+        self._view = view
+
+    def initStyleOption(self, option, index) -> None:
+        super().initStyleOption(option, index)
+        option.decorationSize = self._view.iconSize()
 
 
 class GlobalSearchDialog(QDialog):
@@ -17,6 +29,12 @@ class GlobalSearchDialog(QDialog):
         self.query.setAccessibleName(tr("Search everywhere"))
         self.results = QListWidget()
         self.results.setAccessibleName(tr("Search results"))
+        self.results.setItemDelegate(_SearchResultDelegate(self.results))
+        self._icon_font_height = self.results.fontMetrics().height()
+        self.results.setIconSize(QSize(20, 20))
+        placeholder = QPixmap(20, 20)
+        placeholder.fill(Qt.transparent)
+        self._empty_icon = QIcon(placeholder)
         self.empty_label = QLabel(tr("No matching pages, functions or settings."))
         layout = QVBoxLayout(self)
         layout.addWidget(self.query)
@@ -24,6 +42,7 @@ class GlobalSearchDialog(QDialog):
         layout.addWidget(self.results, 1)
         layout.addWidget(QLabel(tr("Enter: open  |  Esc: close")))
         self.query.installEventFilter(self)
+        self.results.installEventFilter(self)
         self.query.textChanged.connect(self._update_results)
         self.query.returnPressed.connect(self._activate)
         self.results.itemActivated.connect(self._activate)
@@ -45,7 +64,9 @@ class GlobalSearchDialog(QDialog):
             if not action.isVisible() or not all(term in text for term in terms):
                 continue
             shortcut = action.shortcut().toString()
-            item = QListWidgetItem(action.icon(), f"{title}    {shortcut}" if shortcut else title)
+            icon = action.icon()
+            item = QListWidgetItem(self._empty_icon if icon.isNull() else icon,
+                                   f"{title}    {shortcut}" if shortcut else title)
             item.setToolTip(action.toolTip())
             item.setData(Qt.UserRole, index)
             if not action.isEnabled():
@@ -74,6 +95,9 @@ class GlobalSearchDialog(QDialog):
             action.trigger()
 
     def eventFilter(self, watched, event) -> bool:
+        if watched is self.results and event.type() == QEvent.FontChange:
+            size = round(20 * self.results.fontMetrics().height() / self._icon_font_height)
+            self.results.setIconSize(QSize(size, size))
         if watched is self.query and event.type() == QEvent.KeyPress:
             if event.key() in (Qt.Key_Down, Qt.Key_Up):
                 self._move_selection(1 if event.key() == Qt.Key_Down else -1)

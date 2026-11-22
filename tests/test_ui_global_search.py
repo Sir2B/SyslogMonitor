@@ -1,8 +1,8 @@
 import pytest
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction
-from PySide6.QtWidgets import QScrollArea, QWidget
+from PySide6.QtGui import QAction, QIcon, QPixmap
+from PySide6.QtWidgets import QApplication, QScrollArea, QStyle, QStyleOptionViewItem, QWidget
 
 from syslog_monitor.i18n import set_language
 from syslog_monitor.query import FilterRule
@@ -60,6 +60,45 @@ def test_global_search_filters_descriptions_and_skips_disabled_actions(qtbot):
     dialog.query.setText("stored search")
     qtbot.keyClick(dialog.query, Qt.Key_Return)
     assert triggered == ["available"] and not dialog.isVisible()
+
+
+def test_search_results_align_with_and_without_icons(qtbot):
+    from syslog_monitor.ui.zoom import ZoomController
+
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    small = QPixmap(12, 12)
+    small.fill(Qt.red)
+    large = QPixmap(24, 24)
+    large.fill(Qt.blue)
+    actions = [QAction(QIcon(small), "Small icon", parent),
+               QAction("No icon", parent),
+               QAction(QIcon(large), "Large icon", parent)]
+    dialog = GlobalSearchDialog(actions, parent)
+    qtbot.addWidget(dialog)
+    dialog.open_search()
+    empty_icon = dialog.results.item(1).icon().pixmap(20, 20).toImage()
+    assert empty_icon.pixelColor(10, 10).alpha() == 0
+    controller = ZoomController(QApplication.instance(), parent)
+    try:
+        for zoom in (1.0, 1.5):
+            controller.set_zoom(zoom)
+            QApplication.processEvents()
+            offsets, heights = [], []
+            for row in range(dialog.results.count()):
+                item = dialog.results.item(row)
+                rect = dialog.results.visualItemRect(item)
+                option = QStyleOptionViewItem()
+                option.initFrom(dialog.results)
+                option.rect = rect
+                dialog.results.itemDelegate().initStyleOption(option, dialog.results.model().index(row, 0))
+                text = dialog.results.style().subElementRect(QStyle.SE_ItemViewItemText, option, dialog.results)
+                offsets.append(text.left() - rect.left())
+                heights.append(rect.height())
+            assert len(set(offsets)) == 1
+            assert len(set(heights)) == 1
+    finally:
+        controller.set_zoom(1.0)
 
 
 def test_global_search_uses_localized_action_names(qtbot):

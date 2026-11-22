@@ -75,6 +75,10 @@ def test_inspector_layout_menu_and_restore(qtbot, window):
     qtbot.waitUntil(lambda: window.width() >= 1400)
     button = window._tools_inspector_button
     assert not button.icon().isNull() and button.accessibleName() and button.toolTip()
+    assert button.iconSize().width() == 24
+    window.zoom_controller.set_zoom(1.5)
+    qtbot.waitUntil(lambda: button.iconSize().width() > 24)
+    window.zoom_controller.set_zoom(1.0)
     opened = []
     button.menu().aboutToShow.connect(lambda: opened.append(True))
     QTimer.singleShot(100, button.menu().close)

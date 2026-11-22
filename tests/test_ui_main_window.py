@@ -73,6 +73,103 @@ def test_collapsed_tools_show_only_active_elided_previews(qtbot, window):
 
 
 @pytest.mark.parametrize("window", ["compact"], indirect=True)
+def test_collapsed_filter_preview_marks_only_not_equals(qtbot, window):
+    value = "Initializing system and connecting to a storage controller"
+    row = window.filter_bar.add_rule(FilterRule("text", "not_equals", value))
+    for text in ("two", "three", "four"):
+        window.filter_bar.add_rule(FilterRule(value=text))
+    card = window.filter_section
+    qtbot.waitUntil(lambda: card.summary.text().startswith("≠ "))
+    assert card.summary.text().endswith("; two; three")
+    assert card.summary.toolTip() == f"≠ {value}; two; three; four"
+    assert card.more_button.text() == "+1"
+    for operator in ("equals", "contains", "not_contains", "words", "not_words"):
+        row.operator.setCurrentIndex(row.operator.findData(operator))
+        qtbot.waitUntil(lambda: not window.filter_bar._debounce.isActive())
+        assert not card.summary.toolTip().startswith("≠ ")
+        assert not card.summary.text().startswith("≠ ")
+    row.operator.setCurrentIndex(row.operator.findData("not_equals"))
+    qtbot.waitUntil(lambda: card.summary.toolTip().startswith("≠ "))
+    row.enabled.click()
+    qtbot.waitUntil(lambda: card.summary.text() == "two; three; four")
+    assert card.more_button.isHidden()
+
+
+@pytest.mark.parametrize("window", ["compact"], indirect=True)
+def test_collapsed_previews_show_three_active_entries_and_indicate_more(qtbot, window):
+    window.highlights.rule_rows[0].value.setText("one")
+    filter_first = window.filter_bar.add_rule(FilterRule(value="one"))
+    for text in ("two", "three"):
+        window.filter_bar.add_rule(FilterRule(value=text))
+        window.highlights.add_rule(HighlightRule(text))
+    window.filter_bar.add_rule(FilterRule(value="inactive", enabled=False))
+    window.highlights.add_rule(HighlightRule("inactive", enabled=False))
+    for name in ("filter", "highlight"):
+        card = window.tool_cards[name]
+        assert window.panel_buttons[name].text() == "3"
+        assert card.summary.text() == "one; two; three"
+        assert card.summary.toolTip() == "one; two; three"
+        assert card.more_button.isHidden()
+
+    filter_fourth = window.filter_bar.add_rule(FilterRule(value="four"))
+    highlight_fourth = window.highlights.add_rule(HighlightRule("four"))
+    for name in ("filter", "highlight"):
+        card = window.tool_cards[name]
+        assert window.panel_buttons[name].text() == "4"
+        assert card.summary.text() == "one; two; three"
+        assert card.summary.toolTip() == "one; two; three; four"
+        assert card.more_button.isVisible() and card.more_button.text() == "+1"
+        assert card.more_button.accessibleName() == "Show 1 more active entry"
+        assert card.more_button.toolTip() == card.more_button.accessibleName()
+        qtbot.mouseClick(card.more_button, Qt.LeftButton)
+        assert window.panel_buttons[name].isChecked() and card.more_button.isHidden()
+        window.panel_buttons[name].click()
+        qtbot.waitUntil(card.panel.isHidden)
+        assert card.more_button.isVisible()
+    fifth = window.highlights.add_rule(HighlightRule("five"))
+    assert window.highlight_section.more_button.text() == "+2"
+    assert window.highlight_section.more_button.accessibleName() == "Show 2 more active entries"
+    fifth.enabled.click()
+    filter_first.value.setText("...")
+    qtbot.waitUntil(lambda: window.filter_section.summary.text() == "...; two; three")
+    assert window.filter_section.more_button.text() == "+1"
+    filter_first.value.setText("one")
+    window.highlights.rule_rows[0].value.setText("...")
+    qtbot.waitUntil(lambda: window.highlight_section.summary.text() == "...; two; three")
+    assert window.highlight_section.more_button.text() == "+1"
+    window.highlights.rule_rows[0].value.setText("one")
+    filter_fourth.enabled.click()
+    highlight_fourth.enabled.click()
+    for name in ("filter", "highlight"):
+        assert window.tool_cards[name].summary.text() == "one; two; three"
+        assert window.tool_cards[name].more_button.isHidden()
+    long_text = "Initializing system and connecting to a storage controller"
+    filter_first.value.setText(long_text)
+    window.highlights.rule_rows[0].value.setText(long_text)
+    for name in ("filter", "highlight"):
+        card = window.tool_cards[name]
+        assert card.summary.text().endswith("…; two; three")
+        assert card.summary.toolTip() == f"{long_text}; two; three"
+    window.resize(1100, 750)
+    for row in window.filter_bar.rule_rows[:3]:
+        row.value.setText(long_text)
+    for row in window.highlights.rule_rows[:3]:
+        row.value.setText(long_text)
+    filter_fourth.enabled.click()
+    highlight_fourth.enabled.click()
+    qtbot.waitUntil(lambda: all(card.width_animation.state() == QAbstractAnimation.Stopped
+                               for card in window.tool_cards.values()))
+    for name in ("filter", "highlight"):
+        summary = window.tool_cards[name].summary
+        more = window.tool_cards[name].more_button
+        assert len(summary.text().split("; ")) == 3
+        assert window.rect().contains(summary.mapTo(window, summary.rect().bottomRight()))
+        assert more.isVisible() and more.text() == "+1"
+        assert window.rect().contains(more.mapTo(window, more.rect().bottomRight()))
+    assert window.rect().contains(window.search_text.mapTo(window, window.search_text.rect().bottomRight()))
+
+
+@pytest.mark.parametrize("window", ["compact"], indirect=True)
 def test_search_is_wider_and_usable_without_expanding(qtbot, window):
     qtbot.waitUntil(lambda: window.search_text.isVisible() and window.search_text.width() >= 200)
     assert window.search_section.width() > window.highlight_section.width()
@@ -90,6 +187,31 @@ def test_search_is_wider_and_usable_without_expanding(qtbot, window):
     assert window.search_section.panel.isHidden()
     row = window.model.row_at(window.table.currentIndex().row())
     assert row is not None and "needle" in row.message
+
+
+def test_time_controls_heights_match_at_zoom(qtbot, window):
+    from syslog_monitor.ui.palette import apply_theme
+
+    source, time_range = window.source_selector, window.range_combo
+    controls = (time_range, window.clear_view_button, window.reset_zoom_button)
+
+    def heights_match():
+        return all(control.height() == source.height() for control in controls)
+
+    assert time_range.height() == source.height() == source.sizeHint().height()
+    assert heights_match()
+    try:
+        for factor in (1.5, 0.8):
+            window.zoom_controller.set_zoom(factor)
+            qtbot.waitUntil(heights_match)
+            assert all(control.minimumHeight() == source.minimumHeight() for control in controls)
+        window.zoom_controller.set_zoom(1.0)
+        for theme in ("dark", "light", "system"):
+            apply_theme(theme)
+            qtbot.waitUntil(heights_match)
+    finally:
+        window.zoom_controller.set_zoom(1.0)
+        apply_theme(window.service.settings.theme)
 
 
 @pytest.mark.parametrize("window", ["compact"], indirect=True)

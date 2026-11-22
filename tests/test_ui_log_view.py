@@ -270,8 +270,10 @@ def test_settings_icon_opens_header_menu_with_left_click(qtbot, window):
 
     button = window.table.header_settings
     assert button.isVisible() and not button.icon().isNull()
+    assert button.iconSize().width() == 24
     assert button.accessibleName() and button.toolTip()
     header = window.table.horizontalHeader()
+    assert header.height() >= 32 and button.height() >= button.iconSize().height()
     assert header.rect().contains(button.geometry())
     shown = []
     window.column_menu.aboutToShow.connect(lambda: shown.append(True))
@@ -293,6 +295,11 @@ def test_settings_icon_opens_header_menu_with_left_click(qtbot, window):
     assert window.model.newest_first and window._ui_state.value("newest_first") is True
     window.resize(window.width() - 150, window.height())
     qtbot.waitUntil(lambda: button.geometry().right() == header.width() - 1)
+    window.zoom_controller.set_zoom(1.5)
+    qtbot.waitUntil(lambda: button.iconSize().width() > 24)
+    assert header.height() >= button.iconSize().height()
+    assert header.rect().contains(button.geometry())
+    window.zoom_controller.set_zoom(1.0)
 
 
 @pytest.mark.parametrize("newest_first", [False, True])

@@ -3,6 +3,8 @@
 from PySide6.QtCore import QAbstractAnimation, QEasingCurve, QEvent, QPropertyAnimation, QSize, Qt, QVariantAnimation
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLayout, QSizePolicy, QToolButton, QVBoxLayout, QWidget
 
+from syslog_monitor.i18n import tr
+
 
 class CollapsiblePanel(QWidget):
     def __init__(self, content: QWidget, parent: QWidget | None = None) -> None:
@@ -51,7 +53,7 @@ class ExpandableTool(QFrame):
         self.button = button
         self.header_widget = header_widget
         self._base_font_height = button.fontMetrics().height()
-        self._summary_text = ""
+        self._summary_items: list[str] = []
         self._expanded_width = 0
         self.panel = CollapsiblePanel(content)
         self.setObjectName("expandable_tool")
@@ -70,6 +72,14 @@ class ExpandableTool(QFrame):
         self.summary.clicked.connect(button.click)
         self.summary.hide()
         self.header.addWidget(self.summary, 0, Qt.AlignTop)
+        self.more_button = QToolButton(autoRaise=True)
+        self.more_button.setStyleSheet(
+            f"QToolButton {{ color: {color}; border: 1px solid {color}; border-radius: 6px; "
+            "padding: 0px 4px; font-weight: bold; }"
+            "QToolButton:hover { background-color: palette(alternate-base); }")
+        self.more_button.clicked.connect(button.click)
+        self.more_button.hide()
+        self.header.addWidget(self.more_button, 0, Qt.AlignTop)
         if header_widget is not None:
             header_widget.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
             self.header.addWidget(header_widget, 1)
@@ -99,15 +109,18 @@ class ExpandableTool(QFrame):
     def collapsed_width(self) -> int:
         margins = self.layout().contentsMargins()
         width = self.button.sizeHint().width() + margins.left() + margins.right() + 2 * self.frameWidth()
-        if self._summary_text:
+        if self._summary_items:
             width += self.summary.sizeHint().width() + self.header.spacing()
+        if len(self._summary_items) > 3:
+            width += self.more_button.sizeHint().width() + self.header.spacing()
         if self.header_widget is not None:
             scale = self.button.fontMetrics().height() / self._base_font_height
             width += round(220 * scale) + self.header.spacing()
         return width
 
-    def set_summary(self, text: str) -> None:
-        self._summary_text = " ".join(text.split())
+    def set_summary(self, items: list[str]) -> None:
+        text = "; ".join(items)
+        self._summary_items = [" ".join(item.split()) for item in items]
         self.summary.setToolTip(text)
         self.summary.setAccessibleName(text)
         self._update_summary()
@@ -116,9 +129,18 @@ class ExpandableTool(QFrame):
 
     def _update_summary(self) -> None:
         scale = self.button.fontMetrics().height() / self._base_font_height
-        self.summary.setText(self.summary.fontMetrics().elidedText(
-            self._summary_text, Qt.ElideRight, round(110 * scale)))
-        self.summary.setVisible(bool(self._summary_text) and not self.panel.expanded)
+        width = round((110 if len(self._summary_items) == 1 else 72) * scale)
+        items = [self.summary.fontMetrics().elidedText(item, Qt.ElideRight, width)
+                 for item in self._summary_items[:3]]
+        self.summary.setText("; ".join(items))
+        self.summary.setVisible(bool(self._summary_items) and not self.panel.expanded)
+        remaining = max(0, len(self._summary_items) - 3)
+        self.more_button.setText(f"+{remaining}" if remaining else "")
+        description = (tr("Show 1 more active entry") if remaining == 1
+                       else tr("Show {count} more active entries", count=remaining))
+        self.more_button.setToolTip(description if remaining else "")
+        self.more_button.setAccessibleName(description if remaining else "")
+        self.more_button.setVisible(remaining > 0 and not self.panel.expanded)
 
     def changeEvent(self, event) -> None:
         super().changeEvent(event)

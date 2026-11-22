@@ -9,7 +9,7 @@ import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from PySide6.QtCore import QDateTime, QEvent, QSettings, Qt, QTimer, QUrl, Slot
+from PySide6.QtCore import QDateTime, QEvent, QSettings, QSize, Qt, QTimer, QUrl, Slot
 from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QColor, QDesktopServices, QKeySequence, QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDateTimeEdit, QGroupBox, QFrame, QHBoxLayout, QHeaderView, QLabel, QMainWindow,
@@ -285,6 +285,9 @@ class MainWindow(QMainWindow):
         minimap_layout.setSpacing(2)
         time_controls = QHBoxLayout()
         self.source_selector = SourceSelector(self.service.db_path, self.service.data_dir, self)
+        dropdown_height = self.source_selector.sizeHint().height()
+        self.source_selector.setMinimumHeight(dropdown_height)
+        self.range_combo.setMinimumHeight(dropdown_height)
         self.source_selector.source_changed.connect(self._source_changed)
         time_controls.addWidget(self.source_selector)
         range_label = QLabel(tr("Time range:"))
@@ -300,9 +303,11 @@ class MainWindow(QMainWindow):
         time_controls.addWidget(self.custom_range)
         self.clear_view_button = QToolButton()
         self.clear_view_button.setDefaultAction(self.clear_view_action)
+        self.clear_view_button.setMinimumHeight(dropdown_height)
         time_controls.addWidget(self.clear_view_button)
         self.reset_zoom_button = QToolButton()
         self.reset_zoom_button.setDefaultAction(self.reset_zoom_action)
+        self.reset_zoom_button.setMinimumHeight(dropdown_height)
         time_controls.addWidget(self.reset_zoom_button)
         time_controls.addWidget(self.minimap_range_label, 1)
         minimap_layout.addLayout(time_controls)
@@ -624,7 +629,8 @@ class MainWindow(QMainWindow):
         ]
         count = len(active_filters)
         count += len(f.quick) + (f.facility is not None) + (f.severities is not None)
-        filter_summaries = [rule.value.strip() for rule in active_filters]
+        filter_summaries = [("≠ " if rule.operator == "not_equals" else "") + rule.value.strip()
+                            for rule in active_filters]
         filter_summaries.extend(self.filter_bar.quick_buttons[column].text() for column, _ in f.quick)
         if f.facility is not None:
             filter_summaries.append(self.filter_bar.facility.currentText())
@@ -636,11 +642,13 @@ class MainWindow(QMainWindow):
             ("highlight", len(active_highlights), [rule.text.strip() for rule in active_highlights]),
         ):
             self.panel_buttons[name].setText(str(total) if total else "")
-            self.tool_cards[name].set_summary("; ".join(summaries))
+            self.tool_cards[name].set_summary(summaries)
         self._update_panel_visibility()
 
     def _inspector_button(self) -> QToolButton:
         button = QToolButton()
+        self._inspector_icon_font_height = button.fontMetrics().height()
+        button.setIconSize(QSize(24, 24))
         button.setIcon(navigation_icon("layout", button.palette()))
         button.setToolTip(tr("Inspector layout"))
         button.setAccessibleName(tr("Inspector layout"))
@@ -767,6 +775,9 @@ class MainWindow(QMainWindow):
                 self._color_panel_icon(watched, name)
             elif watched is getattr(self, "_tools_inspector_button", None):
                 watched.setIcon(navigation_icon("layout", watched.palette()))
+        if event.type() == QEvent.FontChange and watched is getattr(self, "_tools_inspector_button", None):
+            size = round(24 * watched.fontMetrics().height() / self._inspector_icon_font_height)
+            watched.setIconSize(QSize(size, size))
         if event.type() in (QEvent.Resize, QEvent.LayoutRequest):
             self._rules_height_timer.start(0)
         return super().eventFilter(watched, event)

@@ -472,8 +472,10 @@ the selected icon remains visible and can collapse its field again.
 Opening a rule editor or using Ctrl+F gives that field the available space by
 collapsing the other fields. Field widths adapt to the available space rather
 than restoring the old filter/highlight divider position. Filter and highlight icons show active
-counts and short, elided previews of the active rules while collapsed. Hover over
-a preview for the full texts; clicking it expands the field. Collapsing a panel
+counts and short, individually elided previews of up to three active rules while collapsed.
+A **≠** before a filter preview marks a “does not equal” rule.
+A **+N** button indicates the number of additional active entries and opens the field.
+Hover over a preview for the full texts; clicking it expands the field. Collapsing a panel
 does not disable its rules. The wider search input is always visible, even when
 its match options and navigation buttons are collapsed. Ctrl+F opens search.
 The left sidebar also animates when expanded or collapsed. A second click can
