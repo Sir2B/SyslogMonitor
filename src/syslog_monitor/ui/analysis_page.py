@@ -1,39 +1,153 @@
-"""Analysis page: how often each message occurred, with number-insensitive and similar-text grouping."""
+"""Message frequency analysis with deferred, model-backed presentation and bounded view sizing."""
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSize, Qt, QTimer
+from PySide6.QtGui import QFont, QFontMetrics
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QHBoxLayout, QHeaderView, QLabel, QPushButton, QSpinBox,
-    QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QStyle, QTableView, QVBoxLayout, QWidget,
 )
 
 from syslog_monitor.analysis import (
-    DEFAULT_SIMILARITY, MIN_SIMILARITY, MODE_EXACT, MODE_NUMBERS, MODE_SIMILAR, FrequencyReport,
+    DEFAULT_SIMILARITY, MIN_SIMILARITY, MODE_EXACT, MODE_NUMBERS, MODE_SIMILAR, FrequencyGroup, FrequencyReport,
 )
 from syslog_monitor.i18n import tr
-from syslog_monitor.query import EventFilter
+from syslog_monitor.query import EventFilter, QueryRunner
 from syslog_monitor.ui.formatting import format_count, format_ts
 from syslog_monitor.ui.query_worker import QueryClient
 
 COL_COUNT, COL_SHARE, COL_VARIANTS, COL_FIRST, COL_LAST, COL_MESSAGE = range(6)
 
 
-class _SortItem(QTableWidgetItem):
-    """Sorts by the value stored in ``Qt.UserRole`` instead of the displayed text."""
+class _FrequencyModel(QAbstractTableModel):
+    """Formats analysis cells on demand instead of allocating an item for every cell."""
 
-    def __lt__(self, other: QTableWidgetItem) -> bool:
-        return self.data(Qt.UserRole) < other.data(Qt.UserRole)
+    def __init__(self, parent: QTableView) -> None:
+        super().__init__(parent)
+        self._view = parent
+        self._report: FrequencyReport | None = None
+        self._order: list[int] = []
+        self._widths: dict[int, int] = {}
+        self._hint_font = parent.font()
 
+    def set_report(self, report: FrequencyReport, font: QFont | None = None,
+                   widths: tuple[int, ...] = ()) -> None:
+        self.beginResetModel()
+        self._report = report
+        self._order = list(range(len(report.groups)))
+        self._widths = dict(enumerate(widths))
+        self._hint_font = font if font is not None else self._view.font()
+        self.endResetModel()
 
-def _item(text: str, key, align=Qt.AlignRight | Qt.AlignVCenter) -> QTableWidgetItem:
-    item = _SortItem(text)
-    item.setData(Qt.UserRole, key)
-    item.setTextAlignment(align)
-    return item
+    def rowCount(self, parent: QModelIndex = QModelIndex()) -> int:
+        return 0 if parent.isValid() else len(self._order)
+
+    def columnCount(self, parent: QModelIndex = QModelIndex()) -> int:
+        return 0 if parent.isValid() else 6
+
+    def headerData(self, section: int, orientation: Qt.Orientation, role: int = Qt.DisplayRole):
+        if orientation == Qt.Horizontal and role == Qt.DisplayRole:
+            return tr(("Count", "Share", "Variants", "First", "Last", "Message")[section])
+        if orientation == Qt.Horizontal and role == Qt.ToolTipRole and section == COL_VARIANTS:
+            return tr("Number of different exact messages in this group")
+        return None
+
+    def data(self, index: QModelIndex, role: int = Qt.ItemDataRole.DisplayRole):
+        if role not in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.UserRole,
+                        Qt.ItemDataRole.TextAlignmentRole, Qt.ItemDataRole.ToolTipRole,
+                        Qt.ItemDataRole.SizeHintRole):
+            return None
+        report = self._report
+        if not index.isValid() or report is None:
+            return None
+        group = report.groups[self._order[index.row()]]
+        column = index.column()
+        if role == Qt.ItemDataRole.SizeHintRole:
+            return self._size_hint(column, report) if column < COL_MESSAGE else None
+        if role == Qt.ItemDataRole.UserRole:
+            return self._value(group, column, report.total)
+        if role == Qt.ItemDataRole.DisplayRole:
+            return self._display_value(group, column, report.total)
+        if role == Qt.ItemDataRole.TextAlignmentRole:
+            alignment = Qt.AlignmentFlag.AlignRight if column < COL_FIRST else Qt.AlignmentFlag.AlignLeft
+            return alignment | Qt.AlignmentFlag.AlignVCenter
+        if role == Qt.ItemDataRole.ToolTipRole and column == COL_MESSAGE:
+            tip = group.pattern if group.variants == 1 else tr(
+                "{pattern}\n\nExample: {example}", pattern=group.pattern, example=group.example)
+            if group.patterns > 1:
+                tip = tr("Common: {common}", common=group.common) + "\n\n" + tip
+                tip += "\n" + tr("{count} similar patterns", count=format_count(group.patterns))
+            return tip
+        return None
+
+    @staticmethod
+    def _display_value(group: FrequencyGroup, column: int, total: int) -> str:
+        if column == COL_COUNT:
+            return format_count(group.count)
+        if column == COL_SHARE:
+            share = group.count / total if total else 0.0
+            return f"{share * 100:.1f} %"
+        if column == COL_VARIANTS:
+            return format_count(group.variants)
+        if column in (COL_FIRST, COL_LAST):
+            return format_ts(group.first_ms if column == COL_FIRST else group.last_ms)
+        return group.label
+
+    def _size_hint(self, column: int, report: FrequencyReport) -> QSize:
+        font = self._view.font()
+        if font != self._hint_font:
+            self._widths.clear()
+            self._hint_font = font
+        metrics = self._view.fontMetrics()
+        if column not in self._widths:
+            self._widths[column] = self._column_width(report, column, metrics)
+        padding = 2 * self._view.style().pixelMetric(QStyle.PixelMetric.PM_FocusFrameHMargin) + 2
+        return QSize(self._widths[column] + padding, metrics.height())
+
+    @classmethod
+    def _column_width(cls, report: FrequencyReport, column: int, metrics: QFontMetrics,
+                      yield_to_ui: bool = False) -> int:
+        labels: set[str] = set()
+        width = 0
+        for row, group in enumerate(report.groups):
+            label = cls._display_value(group, column, report.total)
+            if label not in labels:
+                labels.add(label)
+                width = max(width, metrics.horizontalAdvance(label))
+            if yield_to_ui and (row + 1) % 256 == 0:
+                # Qt font calls repeatedly reacquire the GIL; let UI input run between batches.
+                time.sleep(0.001)
+        return width
+
+    @classmethod
+    def column_widths(cls, report: FrequencyReport, metrics: QFontMetrics) -> tuple[int, ...]:
+        return tuple(cls._column_width(report, column, metrics, yield_to_ui=True)
+                     for column in range(COL_MESSAGE))
+
+    @staticmethod
+    def _value(group: FrequencyGroup, column: int, total: int):
+        share = group.count / total if total else 0.0
+        return (group.count, share, group.variants, group.first_ms, group.last_ms, group.label)[column]
+
+    def sort(self, column: int, order: Qt.SortOrder = Qt.AscendingOrder) -> None:
+        report = self._report
+        if report is None or column < 0:
+            return
+        self.layoutAboutToBeChanged.emit()
+        persistent = self.persistentIndexList()
+        source_rows = [self._order[index.row()] for index in persistent]
+        self._order.sort(key=lambda row: self._value(report.groups[row], column, report.total),
+                         reverse=order == Qt.DescendingOrder)
+        positions = {row: position for position, row in enumerate(self._order)}
+        self.changePersistentIndexList(
+            persistent, [self.index(positions[row], index.column())
+                         for row, index in zip(source_rows, persistent)])
+        self.layoutChanged.emit()
 
 
 class AnalysisPage(QWidget):
@@ -46,6 +160,9 @@ class AnalysisPage(QWidget):
         self.queries.error.connect(self._failed)
         self._request: int | None = None
         self.report: FrequencyReport | None = None
+        self._render_pending = False
+        self._report_font: QFont | None = None
+        self._report_widths: tuple[int, ...] = ()
 
         self.mode = QComboBox()
         for label, value, tip in (
@@ -85,16 +202,17 @@ class AnalysisPage(QWidget):
         self.summary.setWordWrap(True)
         self.summary.setTextFormat(Qt.PlainText)
 
-        self.table = QTableWidget(0, 6)
-        self.table.setHorizontalHeaderLabels(
-            [tr("Count"), tr("Share"), tr("Variants"), tr("First"), tr("Last"), tr("Message")])
-        self.table.horizontalHeaderItem(COL_VARIANTS).setToolTip(
-            tr("Number of different exact messages in this group"))
+        self.table = QTableView()
+        self._model = _FrequencyModel(self.table)
+        self.table.setModel(self._model)
+        self.table.setSortingEnabled(True)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setWordWrap(False)
         self.table.verticalHeader().hide()
         header = self.table.horizontalHeader()
+        # The model supplies full-column widths; Qt only needs to inspect visible rows.
+        header.setResizeContentsPrecision(0)
         for column in range(COL_MESSAGE):
             header.setSectionResizeMode(column, QHeaderView.ResizeToContents)
         header.setSectionResizeMode(COL_MESSAGE, QHeaderView.Stretch)
@@ -126,35 +244,21 @@ class AnalysisPage(QWidget):
         filters = self._filter_provider()
         mode = self.mode.currentData()
         similarity = self.similarity.value() / 100
-        self.summary.setText(tr("Analyzing…"))
-        self._request = self.queries.submit(
-            lambda runner: runner.message_frequencies(filters, mode, similarity), self._show)
+        font = self.table.font()
+        metrics = self.table.fontMetrics()
 
-    def _show(self, report: FrequencyReport) -> None:
+        def query(runner: QueryRunner) -> tuple[FrequencyReport, QFont, tuple[int, ...]]:
+            report = runner.message_frequencies(filters, mode, similarity)
+            return report, font, _FrequencyModel.column_widths(report, metrics)
+
+        self.summary.setText(tr("Analyzing…"))
+        self._request = self.queries.submit(query, self._show)
+
+    def _show(self, result: tuple[FrequencyReport, QFont, tuple[int, ...]]) -> None:
+        report, self._report_font, self._report_widths = result
         self._request = None
         self.report = report
-        self.table.setSortingEnabled(False)
-        self.table.setRowCount(len(report.groups))
-        for row, group in enumerate(report.groups):
-            share = group.count / report.total if report.total else 0.0
-            message = _item(group.label, group.label, Qt.AlignLeft | Qt.AlignVCenter)
-            tip = group.pattern if group.variants == 1 else tr(
-                "{pattern}\n\nExample: {example}", pattern=group.pattern, example=group.example)
-            if group.patterns > 1:
-                tip = tr("Common: {common}", common=group.common) + "\n\n" + tip
-                tip += "\n" + tr("{count} similar patterns", count=format_count(group.patterns))
-            message.setToolTip(tip)
-            for column, item in (
-                (COL_COUNT, _item(format_count(group.count), group.count)),
-                (COL_SHARE, _item(f"{share * 100:.1f} %", share)),
-                (COL_VARIANTS, _item(format_count(group.variants), group.variants)),
-                (COL_FIRST, _item(format_ts(group.first_ms), group.first_ms, Qt.AlignLeft | Qt.AlignVCenter)),
-                (COL_LAST, _item(format_ts(group.last_ms), group.last_ms, Qt.AlignLeft | Qt.AlignVCenter)),
-                (COL_MESSAGE, message),
-            ):
-                self.table.setItem(row, column, item)
-        self.table.setSortingEnabled(True)
-        self.table.sortItems(COL_COUNT, Qt.DescendingOrder)
+        self._render_pending = True
         text = tr("{groups} groups from {total} messages",
                   groups=format_count(len(report.groups)), total=format_count(report.total))
         if report.truncated:
@@ -163,9 +267,24 @@ class AnalysisPage(QWidget):
                            else tr("Only the {limit} most frequent groups are shown.",
                                    limit=format_count(report.limit)))
         self.summary.setText(text)
+        self._render_if_visible()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        # Let the owner start its refresh before rendering a cached result.
+        QTimer.singleShot(0, self._render_if_visible)
+
+    def _render_if_visible(self) -> None:
+        report = self.report
+        if report is None or not self._render_pending or not self.isVisible() or self.busy:
+            return
+        self._render_pending = False
+        self._model.set_report(report, self._report_font, self._report_widths)
+        self.table.sortByColumn(COL_COUNT, Qt.DescendingOrder)
 
     def _failed(self, message: str) -> None:
         self._request = None
+        self._render_if_visible()
         self.summary.setText(tr("Analysis failed: {error}", error=message))
 
     def shutdown(self) -> None:

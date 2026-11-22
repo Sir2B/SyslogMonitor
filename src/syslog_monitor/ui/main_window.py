@@ -9,7 +9,7 @@ import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from PySide6.QtCore import QDateTime, QEvent, QItemSelectionModel, QSettings, QSize, Qt, QTimer, QUrl, Slot
+from PySide6.QtCore import QDateTime, QEvent, QItemSelectionModel, QPoint, QSettings, QSize, Qt, QTimer, QUrl, Slot
 from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QColor, QDesktopServices, QKeySequence, QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDateTimeEdit, QGroupBox, QFrame, QHBoxLayout, QHeaderView, QLabel, QMainWindow,
@@ -79,7 +79,7 @@ CUSTOM_RANGE_INDEX = len(RANGE_PRESETS)  # extra combo entry "From / To"
 DATETIME_FORMAT = "yyyy-MM-dd HH:mm:ss"
 # Mid tones that stay readable on light and dark backgrounds.
 SECTION_COLORS = {"filter": "#1e88e5", "highlight": "#9c4dcc", "search": "#00897b"}
-PAGES = ("logs", "analysis", "import", "export", "validation", "settings", "about", "quit")
+PAGES = ("logs", "analysis", "import", "export", "validation", "settings", "about")
 
 
 @dataclass(frozen=True, slots=True)
@@ -234,13 +234,13 @@ class MainWindow(QMainWindow):
         self.analysis_action = QAction(tr("Analysis"), self)
         self.analysis_action.setToolTip(tr("How often each message occurred"))
         self.analysis_action.triggered.connect(lambda: self.show_page("analysis"))
-        quit_action = QAction(tr("Quit"), self, shortcut=QKeySequence.Quit)
-        quit_action.setToolTip(tr("Choose minimize or quit (Ctrl+Q)"))
-        quit_action.triggered.connect(lambda: self.show_page("quit"))
+        self.quit_action = QAction(tr("Quit"), self, shortcut=QKeySequence("Ctrl+Q"))
+        self.quit_action.setToolTip(tr("Choose minimize or quit (Ctrl+Q)"))
+        self.quit_action.triggered.connect(self.show_quit_popup)
         self.latest_action = QAction(tr("Go to latest"), self, shortcut=QKeySequence.Refresh)
         self.latest_action.setToolTip(tr("Jump to the newest matching messages once (F5). Autoscroll stays unchanged."))
         self.latest_action.triggered.connect(self.go_to_latest)
-        self.addActions([quit_action, self.latest_action, self.clear_view_action])
+        self.addActions([self.quit_action, self.latest_action, self.clear_view_action])
         self.mode_label = QLabel()
         self.mode_label.setTextFormat(Qt.RichText)
 
@@ -271,13 +271,16 @@ class MainWindow(QMainWindow):
         search_fields_layout.setContentsMargins(0, 0, 0, 0)
         for widget in (self.search_options, self.search_previous, self.search_next, self.search_result):
             search_fields_layout.addWidget(widget)
-        focus_search = QAction(self, shortcut=QKeySequence.Find)
-        focus_search.triggered.connect(self.focus_search)
-        self.addAction(focus_search)
-        for shortcut, newer in (("F3", False), ("Shift+F3", True)):
-            action = QAction(self, shortcut=QKeySequence(shortcut))
+        self.focus_search_action = QAction(tr("Search logs"), self, shortcut=QKeySequence.Find)
+        self.focus_search_action.triggered.connect(self.focus_search)
+        self.addAction(self.focus_search_action)
+        self.search_match_actions: list[QAction] = []
+        for shortcut, newer, title in (("F3", False, tr("Next (older) match")),
+                                       ("Shift+F3", True, tr("Previous (newer) match"))):
+            action = QAction(title, self, shortcut=QKeySequence(shortcut))
             action.triggered.connect(lambda _checked=False, n=newer: self.find_text(newer=n))
             self.addAction(action)
+            self.search_match_actions.append(action)
 
         self.minimap = MinimapWidget()
         self.minimap.time_clicked.connect(self.jump_to_time)
@@ -367,7 +370,7 @@ class MainWindow(QMainWindow):
         self.select_all_action = QAction(tr("Select all loaded rows"), self.table,
                                          shortcut=QKeySequence.SelectAll)
         self.select_all_action.setShortcutContext(Qt.WidgetWithChildrenShortcut)
-        self.select_all_action.triggered.connect(self.table.selectAll)
+        self.select_all_action.triggered.connect(self.select_all_loaded_rows)
         self.quick_actions: dict[str, QAction] = {}
         for column, text in (("source_ip", tr("Only this sender")), ("hostname", tr("Only this host")),
                              ("app_name", tr("Only this application"))):
@@ -488,7 +491,8 @@ class MainWindow(QMainWindow):
         self.pages.addWidget(central)
         self._pages["logs"] = central
         self.sidebar = NavigationRail()
-        self.global_search_action = QAction(tr("Search everywhere"), self, shortcut=QKeySequence("Ctrl+K"))
+        self.global_search_action = QAction(tr("Search everywhere"), self)
+        self.global_search_action.setShortcuts([QKeySequence("F1"), QKeySequence("Ctrl+K")])
         self.global_search_action.setShortcutContext(Qt.ApplicationShortcut)
         self.global_search_action.setToolTip(tr("Search pages, functions and settings..."))
         self.global_search_action.triggered.connect(lambda: self.global_search_dialog.open_search())
@@ -508,7 +512,7 @@ class MainWindow(QMainWindow):
         self.sidebar.add_item("receive", self.listen_action, page=False)
         self.sidebar.add_item("settings", self.settings_action)
         self.sidebar.add_item("about", self.about_action)
-        self.sidebar.add_item("quit", quit_action)
+        self.sidebar.add_item("quit", self.quit_action, page=False)
         self.logs_action.setChecked(True)
         self.sidebar.expanded_changed.connect(
             lambda value: self._ui_state.setValue("sidebar_expanded", value))
@@ -599,11 +603,21 @@ class MainWindow(QMainWindow):
     def _install_global_search(self) -> None:
         actions = [self.logs_action, self.analysis_action, self.import_action, self.export_action,
                    self.diagnostics_action, self.settings_action, self.about_action]
-        for name, title in (("filter", tr("Filter")), ("highlight", tr("Highlights")),
-                            ("search", tr("Search logs"))):
+        self.focus_search_action.setIcon(self.panel_buttons["search"].icon())
+        for name, title in (("filter", tr("Filter")), ("highlight", tr("Highlights"))):
             action = QAction(self.panel_buttons[name].icon(), title, self)
             action.triggered.connect(
                 lambda checked=False, key=name: self._open_log_tool(key))
+            actions.append(action)
+        actions.extend([self.focus_search_action, *self.search_match_actions,
+                        self.copy_action, self.select_all_action, self.global_search_action,
+                        self.quit_action])
+        for original in self.search_text.actions():
+            if original.shortcut().isEmpty():
+                continue
+            action = QAction(original.text(), self, shortcut=original.shortcut())
+            action.setToolTip(tr("Toggle this matching option in the log search field."))
+            action.triggered.connect(lambda checked=False, target=original: self._toggle_search_option(target))
             actions.append(action)
         actions.extend([self.latest_action, self.clear_view_action, self.live_action,
                         self.listen_action, self.inspector_action, self.reset_zoom_action,
@@ -615,6 +629,10 @@ class MainWindow(QMainWindow):
             action.triggered.connect(lambda checked=False, key=name: self._open_setting(key))
             actions.append(action)
         self.global_search_dialog = GlobalSearchDialog(actions, self)
+
+    def _toggle_search_option(self, action: QAction) -> None:
+        self._open_log_tool("search")
+        action.trigger()
 
     def _open_setting(self, name: str) -> None:
         self.show_page("settings")
@@ -1342,10 +1360,17 @@ class MainWindow(QMainWindow):
                 times.append(row.received_at)
         self.minimap.set_selected_times(tuple(times))
 
+    def select_all_loaded_rows(self) -> None:
+        self.show_page("logs")
+        self.table.setFocus()
+        self.table.selectAll()
+
     def copy_selected_rows(self) -> None:
         rows = [index.row() for index in self.table.selectionModel().selectedRows()]
         if not rows:
             return
+        self.show_page("logs")
+        self.table.setFocus()
         QApplication.clipboard().setText(self.model.copy_text(
             rows, include_time_diff=not self.table.isColumnHidden(TIME_DIFF_COLUMN)))
         self.statusBar().showMessage(tr("Copied {count} rows", count=len(rows)), 5000)
@@ -1538,7 +1563,45 @@ class MainWindow(QMainWindow):
             QApplication.clipboard().setText(snippet)
 
     # --------------------------------------------------------------- settings
+    def show_quit_popup(self) -> None:
+        if not hasattr(self, "quit_popup"):
+            self.quit_popup = QFrame(self, Qt.Popup)
+            self.quit_popup.setFrameShape(QFrame.StyledPanel)
+            self.quit_popup.setAccessibleName(tr("Minimize or quit"))
+            layout = QHBoxLayout(self.quit_popup)
+            layout.setContentsMargins(12, 10, 12, 10)
+            layout.setSpacing(10)
+            self.minimize_button = QPushButton(
+                tr("Minimize to tray") if self.tray else tr("Minimize window"))
+            self.minimize_button.setToolTip(tr("Receiving, storage and running jobs continue."))
+            self.exit_button = QPushButton(tr("Quit application"))
+            self.exit_button.setToolTip(tr("Stops receiving and running jobs, then closes the application."))
+            self.exit_button.setStyleSheet(
+                "QPushButton { background: #b42318; color: white; border: 1px solid #b42318; "
+                "border-radius: 4px; padding: 6px 10px; }"
+                "QPushButton:hover { background: #912018; }"
+                "QPushButton:pressed { background: #731912; }"
+                "QPushButton:focus { border: 2px solid palette(highlight); }")
+            for button in (self.minimize_button, self.exit_button):
+                button.setMinimumHeight(32)
+                button.clicked.connect(self.quit_popup.hide)
+                layout.addWidget(button)
+            self.minimize_button.clicked.connect(self.minimize_application)
+            self.exit_button.clicked.connect(lambda: self.quit_application())
+        anchor = self.sidebar.buttons["quit"]
+        self.quit_popup.adjustSize()
+        pos = anchor.mapToGlobal(QPoint(anchor.width() + 6, 0))
+        area = anchor.screen().availableGeometry()
+        pos.setX(max(area.left(), min(pos.x(), area.right() - self.quit_popup.width() + 1)))
+        pos.setY(max(area.top(), min(pos.y(), area.bottom() - self.quit_popup.height() + 1)))
+        self.quit_popup.move(pos)
+        self.quit_popup.show()
+        self.minimize_button.setFocus()
+
     def show_page(self, name: str) -> None:
+        if name == "quit":
+            self.show_quit_popup()
+            return
         if name not in PAGES:
             raise ValueError(f"Unknown page: {name}")
         if name not in self._pages:
@@ -1563,46 +1626,6 @@ class MainWindow(QMainWindow):
                 dialog.help_requested.connect(self.open_app_link)
             elif name == "about":
                 dialog = AboutDialog(self, embedded=True)
-            else:
-                dialog = QWidget()
-                dialog.setWindowTitle(tr("Minimize or quit"))
-                choices = QVBoxLayout(dialog)
-                cards = QWidget()
-                cards.setMaximumWidth(620)
-                cards_layout = QHBoxLayout(cards)
-                cards_layout.setContentsMargins(0, 0, 0, 0)
-                cards_layout.setSpacing(20)
-                self.minimize_button = QPushButton(
-                    tr("Minimize to tray") if self.tray else tr("Minimize window"))
-                self.minimize_button.clicked.connect(self.minimize_application)
-                minimize_hint = QLabel(tr("Receiving, storage and running jobs continue."))
-                minimize_hint.setWordWrap(True)
-                self.exit_button = QPushButton(tr("Quit application"))
-                self.exit_button.clicked.connect(self.quit_application)
-                self.exit_button.setStyleSheet(
-                    "QPushButton { background: #b42318; color: white; border: 1px solid #b42318; "
-                    "border-radius: 8px; padding: 12px; }"
-                    "QPushButton:hover { background: #912018; }"
-                    "QPushButton:pressed { background: #731912; }"
-                    "QPushButton:focus { border: 3px solid palette(highlight); }")
-                quit_hint = QLabel(tr("Stops receiving and running jobs, then closes the application."))
-                quit_hint.setWordWrap(True)
-                for button, hint in ((self.minimize_button, minimize_hint), (self.exit_button, quit_hint)):
-                    button.setMinimumHeight(96)
-                    button.setMinimumWidth(button.sizeHint().width())
-                    font = button.font()
-                    font.setBold(True)
-                    button.setFont(font)
-                    card = QWidget()
-                    card_layout = QVBoxLayout(card)
-                    card_layout.setContentsMargins(0, 0, 0, 0)
-                    card_layout.setSpacing(12)
-                    card_layout.addWidget(button)
-                    card_layout.addWidget(hint)
-                    card_layout.addStretch(1)
-                    cards_layout.addWidget(card, 1)
-                choices.addWidget(cards)
-                choices.addStretch(1)
             page = QWidget()
             page_layout = QVBoxLayout(page)
             title = QLabel(dialog.windowTitle())

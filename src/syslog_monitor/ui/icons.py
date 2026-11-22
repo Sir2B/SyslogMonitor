@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import struct
+from math import cos, radians, sin
 
 from PySide6.QtCore import QBuffer, QIODevice, QPointF, QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPalette, QPen, QPixmap
@@ -74,12 +75,19 @@ def navigation_icon(name: str, palette: QPalette) -> QIcon:
             elif name == "quit":
                 painter.drawArc(3, 3, 18, 18, 135 * 16, 270 * 16)
             elif name == "settings":
-                painter.drawEllipse(8, 8, 8, 8)
-                painter.drawEllipse(5, 5, 14, 14)
-                painter.translate(12, 12)
-                for _ in range(8):
-                    painter.drawLine(0, -9, 0, -11)
-                    painter.rotate(45)
+                gear = QPainterPath()
+                for tooth in range(8):
+                    for offset, radius in ((-22.5, 7.5), (-15, 7.5), (-11, 10),
+                                           (11, 10), (15, 7.5), (22.5, 7.5)):
+                        angle = radians(tooth * 45 - 90 + offset)
+                        point = QPointF(12 + radius * cos(angle), 12 + radius * sin(angle))
+                        if tooth == 0 and offset == -22.5:
+                            gear.moveTo(point)
+                        else:
+                            gear.lineTo(point)
+                gear.closeSubpath()
+                painter.drawPath(gear)
+                painter.drawEllipse(QRectF(8.5, 8.5, 7, 7))
             painter.end()
             icon.addPixmap(pixmap, mode, state)
     return icon

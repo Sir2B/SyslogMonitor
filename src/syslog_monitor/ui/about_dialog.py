@@ -1,4 +1,4 @@
-"""About dialog with application version and project information."""
+"""About topics with readable text width, application version and project information."""
 
 from __future__ import annotations
 
@@ -26,6 +26,9 @@ class WrappingLabel(QLabel):
         self.setAlignment(Qt.AlignLeft | Qt.AlignTop)
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
         self.setMinimumWidth(0)
+        font = self.font()
+        font.setPointSizeF(font.pointSizeF() * 1.08)
+        self.setFont(font)
 
     def hasHeightForWidth(self) -> bool:
         return True
@@ -66,8 +69,9 @@ class SectionScroll(QScrollArea):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         holder = QWidget()
         layout = QVBoxLayout(holder)
-        layout.setContentsMargins(8, 4, 12, 12)
-        layout.addWidget(content)
+        layout.setContentsMargins(16, 8, 20, 20)
+        content.setMaximumWidth(720)
+        layout.addWidget(content, alignment=Qt.AlignTop)
         layout.addStretch(1)
         self.setWidget(holder)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
@@ -104,7 +108,13 @@ class AboutDialog(QDialog):
         self.sections: dict[str, WrappingLabel] = {}
         self.nav = QListWidget()
         self.nav.setObjectName("aboutNav")
-        self.nav.setFixedWidth(248)
+        self.nav.setFixedWidth(280)
+        font = self.nav.font()
+        font.setPointSizeF(font.pointSizeF() * 1.12)
+        self.nav.setFont(font)
+        self.nav.setStyleSheet(
+            "QListWidget#aboutNav { padding: 6px; }"
+            "QListWidget#aboutNav::item { padding: 9px 12px; border-radius: 4px; }")
         self.nav.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.nav.setTextElideMode(Qt.ElideRight)
         self.nav.setSizeAdjustPolicy(QListWidget.AdjustIgnored)
@@ -131,7 +141,7 @@ class AboutDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout = QVBoxLayout(self)
         body = QHBoxLayout()
-        body.setSpacing(12)
+        body.setSpacing(18)
         body.addWidget(self.nav)
         body.addWidget(self.stack, 1)
         layout.addLayout(body, 1)

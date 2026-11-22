@@ -20,6 +20,13 @@ GERMAN_TRANSLATIONS = {
     "Search pages, functions and settings...": "Seiten, Funktionen und Einstellungen suchen...",
     "No matching pages, functions or settings.": "Keine passenden Seiten, Funktionen oder Einstellungen.",
     "Search everywhere": "Programmweite Suche",
+    "Next (older) match": "Nächster (älterer) Treffer",
+    "Previous (newer) match": "Vorheriger (neuerer) Treffer",
+    "Toggle this matching option in the log search field.": "Diese Suchoption im Suchfeld der Logansicht umschalten.",
+    "F1 or Ctrl+K opens the program-wide search for pages, functions and settings. "
+    "Keyboard shortcuts are shown on the right of its results.":
+        "F1 oder Strg+K öffnet die programmweite Suche nach Seiten, Funktionen und Einstellungen. "
+        "Die Tastenkürzel werden rechts neben den Treffern angezeigt.",
     "Search pages and functions...": "Seiten und Funktionen suchen...",
     "Search results": "Suchergebnisse",
     "No matching pages or functions.": "Keine passenden Seiten oder Funktionen.",
@@ -539,8 +546,8 @@ GERMAN_TRANSLATIONS = {
     "Privacy, MCP and updates": "Datenschutz, MCP und Updates",
     "The left sidebar switches pages. Logs is the everyday view. Analysis, Import, Export and Client validation keep their state while you switch. Settings, About and Quit are at the bottom.":
         "Die linke Seitenleiste wechselt die Seiten. Logs ist die Alltagsansicht. Analyse, Import, Export und Clientprüfung behalten ihren Zustand beim Wechsel. Einstellungen, Über und Beenden stehen unten.",
-    "Hover a collapsed sidebar icon for its label. Closing the window minimizes to the tray and keeps receiving. Quit is a separate page: minimize, or stop receiving and exit.":
-        "Bei eingeklappter Seitenleiste zeigt ein Zeiger den Namen. Das Fenster schließen minimiert in den Infobereich und der Empfang läuft weiter. Beenden ist eine eigene Seite: minimieren, oder Empfang stoppen und beenden.",
+    "Hover a collapsed sidebar icon for its label. Closing the window minimizes to the tray and keeps receiving. Quit opens a small popup: minimize, or stop receiving and exit.":
+        "Bei eingeklappter Seitenleiste zeigt ein Zeiger den Namen. Das Fenster schließen minimiert in den Infobereich und der Empfang läuft weiter. Beenden öffnet ein kleines Popup: minimieren, oder Empfang stoppen und beenden.",
     "Nothing in the log view deletes messages. Filters, search, the time range and Clear view only change what is shown. Limits in Settings decide when old messages are archived or deleted.":
         "In der Logansicht wird nichts gelöscht. Filter, Suche, Zeitraum und Ansicht leeren ändern nur, was sichtbar ist. Die Limits in den Einstellungen entscheiden, wann alte Nachrichten archiviert oder gelöscht werden.",
     "Devices send syslog to this PC. UDP port 514 is on by default. TCP and TLS can be enabled in Settings. The status bar shows the address that is actually listening.":

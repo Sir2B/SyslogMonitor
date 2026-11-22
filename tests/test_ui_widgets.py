@@ -1,3 +1,5 @@
+import pytest
+
 from conftest import BASE_MS, make_event
 
 from syslog_monitor.query import TEXT_MODE_SUBSTRING, EventFilter, FilterRule, QueryRunner
@@ -392,3 +394,17 @@ def test_app_icon_has_open_magnifier_and_colored_tray_states(qtbot):
     assert blue.blue() > blue.red()
     assert grey.red() == grey.green() == grey.blue()
     assert red.red() > red.blue()
+
+
+@pytest.mark.parametrize("size", [24, 48, 96])
+def test_settings_icon_has_broad_gear_teeth_instead_of_wheel_spokes(qtbot, size):
+    from PySide6.QtGui import QPalette
+    from syslog_monitor.ui.icons import navigation_icon
+
+    image = navigation_icon("settings", QPalette()).pixmap(size).toImage()
+    scale = size / 24
+    assert image.pixelColor(round(10 * scale), round(2.5 * scale)).alpha() > 100
+    assert image.pixelColor(round(14 * scale), round(2.5 * scale)).alpha() > 100
+    assert image.pixelColor(round(12 * scale), round(5 * scale)).alpha() == 0
+    assert image.pixelColor(round(12 * scale), round(12 * scale)).alpha() == 0
+    assert image.pixelColor(0, 0).alpha() == 0

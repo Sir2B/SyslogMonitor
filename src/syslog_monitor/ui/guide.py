@@ -13,7 +13,7 @@ GUIDE_SECTIONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         "The left sidebar switches pages. Logs is the everyday view. Analysis, Import, Export "
         "and Client validation keep their state while you switch. Settings, About and Quit are at the bottom.",
         "Hover a collapsed sidebar icon for its label. Closing the window minimizes to the tray and "
-        "keeps receiving. Quit is a separate page: minimize, or stop receiving and exit.",
+        "keeps receiving. Quit opens a small popup: minimize, or stop receiving and exit.",
         "Nothing in the log view deletes messages. Filters, search, the time range and Clear view only "
         "change what is shown. Limits in Settings decide when old messages are archived or deleted.",
     )),
@@ -43,6 +43,8 @@ GUIDE_SECTIONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         "loaded temporarily and can be filtered like live data. New messages are still stored in live data.",
     )),
     ("search", "Search, filters and highlights", (
+        "F1 or Ctrl+K opens the program-wide search for pages, functions and settings. "
+        "Keyboard shortcuts are shown on the right of its results.",
         "Search keeps the messages around each match, so context stays visible. Ctrl+F focuses search. "
         "Enter or F3 jumps to the next older match; Shift+F3 jumps to a newer one.",
         "Search, filter rules and highlights use the same toggles as VS Code: Aa matches case, "

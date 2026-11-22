@@ -1,14 +1,18 @@
+import threading
+
 import pytest
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QPersistentModelIndex, Qt
+from PySide6.QtWidgets import QApplication, QTableView
 
 from conftest import BASE_MS, make_event
 
 from syslog_monitor.analysis import (
-    MAX_SIMILAR_INPUT, MODE_EXACT, MODE_NUMBERS, MODE_SIMILAR, FrequencyGroup, cluster_similar, similarity,
+    MAX_SIMILAR_INPUT, MODE_EXACT, MODE_NUMBERS, MODE_SIMILAR, FrequencyGroup, FrequencyReport,
+    cluster_similar, similarity,
 )
 from syslog_monitor.matching import number_template
 from syslog_monitor.query import EventFilter, FilterRule, QueryRunner
+from syslog_monitor.ui.analysis_page import _FrequencyModel
 from ui_test_helpers import send
 
 
@@ -168,22 +172,23 @@ def test_analysis_page_uses_current_filter_and_switches_modes(qtbot, window):
     assert window.current_page == "analysis"
     qtbot.waitUntil(lambda: page.report is not None and not page.busy)
     assert page.report.mode == MODE_NUMBERS
-    assert page.table.item(0, 5).text() == "job # done"
-    assert page.table.item(0, 0).text() == "3"
+    model = page.table.model()
+    assert model.index(0, 5).data() == "job # done"
+    assert model.index(0, 0).data() == "3"
     assert "2 groups from 4 messages" in page.summary.text()
     assert not page.similarity.isEnabled()
 
     page.mode.setCurrentIndex(page.mode.findData(MODE_EXACT))
     qtbot.waitUntil(lambda: page.report.mode == MODE_EXACT and not page.busy)
     assert page.table.isColumnHidden(2)
-    assert [page.table.item(row, 5).text() for row in range(page.table.rowCount())][0] == "job 2 done"
+    assert model.index(0, 5).data() == "job 2 done"
 
     page.mode.setCurrentIndex(page.mode.findData(MODE_SIMILAR))
     qtbot.waitUntil(lambda: page.report.mode == MODE_SIMILAR and not page.busy)
     assert page.similarity.isEnabled() and page.similarity.value() == 80
 
-    page.table.sortItems(0, Qt.AscendingOrder)
-    counts = [page.table.item(row, 0).data(Qt.UserRole) for row in range(page.table.rowCount())]
+    page.table.sortByColumn(0, Qt.AscendingOrder)
+    counts = [model.index(row, 0).data(Qt.UserRole) for row in range(model.rowCount())]
     assert counts == sorted(counts)
     assert QApplication.activeModalWidget() is None
 
@@ -202,4 +207,131 @@ def test_analysis_page_reanalyses_with_log_view_filter_when_shown(qtbot, window,
     window.show_page("logs")
     window.show_page("analysis")
     qtbot.waitUntil(lambda: page.report.total == 1 and not page.busy)
-    assert [page.table.item(row, 5).text() for row in range(page.table.rowCount())] == ["unrelated"]
+    model = page.table.model()
+    assert [model.index(row, 5).data() for row in range(model.rowCount())] == ["unrelated"]
+
+
+@pytest.mark.parametrize("hidden_by", ["page", "window", "window_after_error"])
+def test_analysis_defers_hidden_table_until_visible(qtbot, window, monkeypatch, hidden_by):
+    started = threading.Event()
+    release = threading.Event()
+    report = FrequencyReport(MODE_NUMBERS, 2, (group("first"), group("second")), False, 5000)
+    calls = []
+
+    def delayed_analysis(_runner, _filters, _mode, _similarity):
+        calls.append(1)
+        started.set()
+        if not release.wait(5):
+            raise TimeoutError("Test did not release the analysis query")
+        return report
+
+    monkeypatch.setattr(QueryRunner, "message_frequencies", delayed_analysis)
+    try:
+        window.show_page("analysis")
+        page = window._analysis_page
+        qtbot.waitUntil(started.is_set)
+        if hidden_by == "page":
+            window.show_page("logs")
+        else:
+            window.hide()
+        release.set()
+        qtbot.waitUntil(lambda: not page.busy)
+        assert page.report is report
+        model = page.table.model()
+        assert model.rowCount() == 0
+        if hidden_by == "window_after_error":
+            page._failed("refresh failed")
+
+        if hidden_by == "page":
+            window.show_page("analysis")
+        else:
+            window.show()
+        qtbot.waitUntil(lambda: not page.busy and model.rowCount() == 2)
+        assert {model.index(row, 5).data() for row in range(2)} == {"first", "second"}
+        assert ("Analysis failed: refresh failed" if hidden_by == "window_after_error"
+                else "2 groups from 2 messages") in page.summary.text()
+        assert len(calls) == (2 if hidden_by == "page" else 1)
+    finally:
+        release.set()
+
+
+@pytest.mark.parametrize("column, expected", [
+    (0, ["alpha", "zeta", "beta"]),
+    (1, ["alpha", "zeta", "beta"]),
+    (2, ["alpha", "zeta", "beta"]),
+    (3, ["beta", "zeta", "alpha"]),
+    (4, ["alpha", "beta", "zeta"]),
+    (5, ["alpha", "beta", "zeta"]),
+])
+def test_frequency_model_sorts_without_losing_selection(qtbot, column, expected):
+    table = QTableView()
+    qtbot.addWidget(table)
+    model = _FrequencyModel(table)
+    table.setModel(model)
+    groups = (group("zeta", 20, 7, BASE_MS + 20, BASE_MS + 400),
+              group("alpha", 3, 1, BASE_MS + 400, BASE_MS + 10),
+              group("beta", 1000, 12, BASE_MS + 10, BASE_MS + 20))
+    model.set_report(FrequencyReport(MODE_NUMBERS, 1023, groups, False, 5000))
+    selected = QPersistentModelIndex(model.index(0, 5))
+    table.selectRow(0)
+
+    for order, labels in ((Qt.AscendingOrder, expected), (Qt.DescendingOrder, expected[::-1])):
+        model.sort(column, order)
+        assert [model.index(row, 5).data() for row in range(3)] == labels
+        assert selected.data() == "zeta"
+        assert [model.index(index.row(), 5).data()
+                for index in table.selectionModel().selectedRows()] == ["zeta"]
+
+
+def test_frequency_model_retains_group_tooltips(qtbot):
+    table = QTableView()
+    qtbot.addWidget(table)
+    model = _FrequencyModel(table)
+    similar = FrequencyGroup("job # finished", 4, 2, BASE_MS, BASE_MS, "job 1 finished",
+                             common="job … finished", patterns=3)
+    model.set_report(FrequencyReport(MODE_SIMILAR, 4, (similar,), False, 2000))
+    assert model.index(0, 5).data() == "job … finished"
+    assert model.index(0, 5).data(Qt.ToolTipRole) == (
+        "Common: job … finished\n\njob # finished\n\nExample: job 1 finished\n3 similar patterns")
+
+
+def test_repeated_large_analysis_bounds_view_work_and_keeps_columns_wide(qtbot, window, monkeypatch):
+    groups = tuple(group(f"device {i}: " + "message words " * 15, 99_999_999,
+                         first=BASE_MS + i, last=BASE_MS + i + 10_000) for i in range(4999))
+    groups += (group("wide variants", 8_888_888, 8_888_888, BASE_MS, BASE_MS),)
+    report = FrequencyReport(MODE_NUMBERS, sum(g.count for g in groups), groups, False, 5000)
+    monkeypatch.setattr(QueryRunner, "message_frequencies",
+                        lambda _runner, _filters, _mode, _similarity: report)
+    calls = []
+    measurement_threads = []
+    ui_thread = threading.get_ident()
+    original_data = _FrequencyModel.data
+    original_widths = _FrequencyModel.column_widths.__func__
+
+    def counted_data(self, index, role=Qt.DisplayRole):
+        calls.append(1)
+        return original_data(self, index, role)
+
+    def measured_widths(cls, result, metrics):
+        measurement_threads.append(threading.get_ident())
+        return original_widths(cls, result, metrics)
+
+    monkeypatch.setattr(_FrequencyModel, "data", counted_data)
+    monkeypatch.setattr(_FrequencyModel, "column_widths", classmethod(measured_widths))
+    for _ in range(4):
+        window.sidebar.buttons["analysis"].click()
+        page = window._analysis_page
+        qtbot.waitUntil(lambda: not page.busy and page.table.model().rowCount() == 5000)
+        qtbot.wait(30)
+    model = page.table.model()
+    hint = model.index(4999, 2).data(Qt.SizeHintRole)
+    assert page.table.columnWidth(2) >= hint.width()
+    assert calls and len(calls) < len(groups) * 4
+    assert len(measurement_threads) == 4 and ui_thread not in measurement_threads
+    window.sidebar.buttons["logs"].click()
+    assert window.current_page == "logs"
+
+    font = page.table.font()
+    font.setPointSize(font.pointSize() + 5)
+    page.table.setFont(font)
+    assert model.index(4999, 2).data(Qt.SizeHintRole).width() > hint.width()

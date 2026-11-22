@@ -90,7 +90,7 @@ rate is averaged since the previous status update. Its popup shows received/stor
 totals since program start and the current write queue; these are independent of filters
 and the selected time range.
 Pages keep their state and running jobs while you switch. The app always starts in Logs.
-**Quit** opens a page where you can minimize and keep receiving or quit completely.
+**Quit** opens a small popup beside the sidebar to minimize and keep receiving or quit completely.
 
 | Control | What it does |
 |---|---|
@@ -104,6 +104,7 @@ Pages keep their state and running jobs while you switch. The app always starts 
 
 | Shortcut | Action |
 |---|---|
+| **F1 / Ctrl+K** | Open the program-wide search. Available keyboard shortcuts appear beside its results. |
 | **Ctrl+F** | Focus search |
 | **Enter / F3**, **Shift+F3** | Next older / previous newer search match |
 | **Alt+C / Alt+W / Alt+R** | Toggle match case / whole word / regex in the focused text field |

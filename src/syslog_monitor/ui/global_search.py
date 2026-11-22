@@ -1,12 +1,15 @@
 """Searchable application actions, shared with menus and navigation."""
 
-from PySide6.QtCore import QEvent, QSize, Qt
-from PySide6.QtGui import QAction, QIcon, QPixmap
+from PySide6.QtCore import QEvent, QRect, QSize, Qt
+from PySide6.QtGui import QAction, QIcon, QKeySequence, QPalette, QPixmap
 from PySide6.QtWidgets import (
-    QDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QStyledItemDelegate, QVBoxLayout, QWidget,
+    QDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QStyle, QStyledItemDelegate,
+    QStyleOptionViewItem, QVBoxLayout, QWidget,
 )
 
 from syslog_monitor.i18n import tr
+
+SHORTCUT_ROLE = Qt.UserRole + 1
 
 
 class _SearchResultDelegate(QStyledItemDelegate):
@@ -17,6 +20,43 @@ class _SearchResultDelegate(QStyledItemDelegate):
     def initStyleOption(self, option, index) -> None:
         super().initStyleOption(option, index)
         option.decorationSize = self._view.iconSize()
+
+    def sizeHint(self, option, index) -> QSize:
+        size = super().sizeHint(option, index)
+        # Keep rows within the viewport so long titles cannot push shortcuts off-screen.
+        return QSize(0, size.height())
+
+    def paint(self, painter, option, index) -> None:
+        shortcut = index.data(SHORTCUT_ROLE)
+        if not shortcut:
+            super().paint(painter, option, index)
+            return
+        item = QStyleOptionViewItem(option)
+        self.initStyleOption(item, index)
+        style = self._view.style()
+        text_rect = style.subElementRect(QStyle.SE_ItemViewItemText, item, self._view)
+        text_rect = text_rect.intersected(self._view.viewport().rect())
+        metrics = item.fontMetrics
+        text_rect.adjust(0, 0, -metrics.horizontalAdvance("  "), 0)
+        width = min(metrics.horizontalAdvance(shortcut), max(0, text_rect.width()))
+        hint_rect = QRect(text_rect.right() - width + 1, text_rect.top(), width, text_rect.height())
+        title_rect = QRect(text_rect)
+        title_rect.setRight(hint_rect.left() - metrics.horizontalAdvance("  "))
+        title = metrics.elidedText(item.text, Qt.ElideRight, max(0, title_rect.width()))
+        item.text = ""
+        style.drawControl(QStyle.CE_ItemViewItem, item, painter, self._view)
+
+        group = (QPalette.Disabled if not item.state & QStyle.State_Enabled else
+                 QPalette.Active if item.state & QStyle.State_Active else QPalette.Inactive)
+        role = QPalette.HighlightedText if item.state & QStyle.State_Selected else QPalette.Text
+        painter.save()
+        painter.setClipRect(text_rect)
+        painter.setFont(item.font)
+        painter.setPen(item.palette.color(group, role))
+        painter.drawText(title_rect, Qt.AlignLeft | Qt.AlignVCenter, title)
+        painter.setOpacity(0.6)
+        painter.drawText(hint_rect, Qt.AlignRight | Qt.AlignVCenter, shortcut)
+        painter.restore()
 
 
 class GlobalSearchDialog(QDialog):
@@ -29,6 +69,7 @@ class GlobalSearchDialog(QDialog):
         self.query.setAccessibleName(tr("Search everywhere"))
         self.results = QListWidget()
         self.results.setAccessibleName(tr("Search results"))
+        self.results.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.results.setItemDelegate(_SearchResultDelegate(self.results))
         self._icon_font_height = self.results.fontMetrics().height()
         self.results.setIconSize(QSize(20, 20))
@@ -60,15 +101,16 @@ class GlobalSearchDialog(QDialog):
         self.results.clear()
         for index, action in enumerate(self.actions):
             title = action.text().replace("&", "")
-            text = f"{title} {action.toolTip()}".casefold()
+            shortcut = " / ".join(key.toString(QKeySequence.NativeText) for key in action.shortcuts())
+            text = f"{title} {action.toolTip()} {shortcut}".casefold()
             if not action.isVisible() or not all(term in text for term in terms):
                 continue
-            shortcut = action.shortcut().toString()
             icon = action.icon()
-            item = QListWidgetItem(self._empty_icon if icon.isNull() else icon,
-                                   f"{title}    {shortcut}" if shortcut else title)
+            item = QListWidgetItem(self._empty_icon if icon.isNull() else icon, title)
             item.setToolTip(action.toolTip())
             item.setData(Qt.UserRole, index)
+            item.setData(SHORTCUT_ROLE, shortcut)
+            item.setData(Qt.AccessibleTextRole, f"{title}, {shortcut}" if shortcut else title)
             if not action.isEnabled():
                 item.setFlags(item.flags() & ~Qt.ItemIsEnabled)
             self.results.addItem(item)

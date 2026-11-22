@@ -52,7 +52,7 @@ class MatchOptionsBar(QWidget):
             self._tooltip = line_edit.toolTip()
             for button, key in ((self.case_button, "Alt+C"), (self.word_button, "Alt+W"),
                                 (self.regex_button, "Alt+R")):
-                action = QAction(line_edit, shortcut=QKeySequence(key))
+                action = QAction(button.accessibleName(), line_edit, shortcut=QKeySequence(key))
                 action.setShortcutContext(Qt.WidgetShortcut)
                 action.triggered.connect(lambda _checked=False, b=button: b.isEnabled() and b.toggle())
                 line_edit.addAction(action)

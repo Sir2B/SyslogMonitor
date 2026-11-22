@@ -406,13 +406,13 @@ def test_sidebar_navigation_is_compact_expandable_and_stateful(qtbot, window):
     window._ui_state.setValue("sidebar_expanded", True)
     window._restore_ui_state()
     assert window.sidebar.expanded
-    for name in ("analysis", "export", "settings", "about", "validation", "quit", "logs"):
+    for name in ("analysis", "export", "settings", "about", "validation", "logs"):
         qtbot.mouseClick(window.sidebar.buttons[name], Qt.LeftButton)
         assert window.current_page == name
         assert window.pages.currentWidget() is window._pages[name]
         assert window.sidebar.buttons[name].isChecked()
         assert sum(window.sidebar.buttons[key].isChecked()
-                   for key in ("logs", "analysis", "export", "settings", "about", "validation", "quit")) == 1
+                   for key in ("logs", "analysis", "export", "settings", "about", "validation")) == 1
     assert QApplication.activeModalWidget() is None
 
 
@@ -421,6 +421,7 @@ def test_sidebar_stays_expanded_across_zoom_and_page_creation(qtbot, window):
     try:
         rail.set_expanded(True)
         qtbot.waitUntil(lambda: rail.width() > 100)
+        qtbot.waitUntil(lambda: rail.width_animation.state() == QAbstractAnimation.Stopped)
         expanded_width = rail.width()
         window.zoom_controller.set_zoom(1.5)
         window.show_page("about")
@@ -439,26 +440,41 @@ def test_sidebar_stays_expanded_across_zoom_and_page_creation(qtbot, window):
         window.zoom_controller.set_zoom(1.0)
 
 
-def test_quit_page_distinguishes_minimize_and_exit(qtbot, window, monkeypatch):
+def test_quit_popup_preserves_page_and_distinguishes_minimize_and_exit(qtbot, window, monkeypatch):
     exited = []
     monkeypatch.setattr(window, "quit_application", lambda: exited.append(True))
+    window.show_page("settings")
+    page = window.pages.currentWidget()
     window.sidebar.buttons["quit"].click()
-    assert window.current_page == "quit" and window.isVisible()
+    assert window.current_page == "settings" and window.pages.currentWidget() is page
+    assert window.quit_popup.isVisible() and window.isVisible()
+    assert not window.sidebar.buttons["quit"].isChecked()
     QApplication.processEvents()
-    minimize_position = window.minimize_button.mapTo(window, QPoint())
-    exit_position = window.exit_button.mapTo(window, QPoint())
+    minimize_position = window.minimize_button.mapToGlobal(QPoint())
+    exit_position = window.exit_button.mapToGlobal(QPoint())
     assert minimize_position.y() == exit_position.y()
     assert minimize_position.x() + window.minimize_button.width() < exit_position.x()
-    assert window.exit_button.height() >= 96
-    assert window.exit_button.width() < window.pages.width() / 2
+    assert window.exit_button.height() < 60
+    anchor = window.sidebar.buttons["quit"]
+    assert window.quit_popup.x() >= anchor.mapToGlobal(QPoint(anchor.width(), 0)).x()
+    assert anchor.screen().availableGeometry().contains(window.quit_popup.frameGeometry())
     assert "background: #b42318" in window.exit_button.styleSheet()
     assert not exited
+    qtbot.keyClick(window.quit_popup, Qt.Key_Escape)
+    assert not window.quit_popup.isVisible() and window.current_page == "settings"
+    window.activateWindow()
+    qtbot.waitUntil(window.isActiveWindow)
+    window._settings_page.host.setFocus()
+    qtbot.waitUntil(window._settings_page.host.hasFocus)
+    qtbot.keyClick(window, Qt.Key_Q, Qt.ControlModifier)
+    qtbot.waitUntil(window.quit_popup.isVisible)
     window.minimize_button.click()
     qtbot.waitUntil(window.isMinimized)
     assert window.service.listening and not exited
     window.show_and_raise()
+    window.sidebar.buttons["quit"].click()
     window.exit_button.click()
-    assert exited == [True]
+    assert exited == [True] and not window.quit_popup.isVisible()
 
 
 def test_about_and_settings_use_compact_top_left_content(qtbot, window):
