@@ -349,6 +349,7 @@ def test_word_operators_follow_field_and_required_roundtrips(qtbot):
 def test_app_icon_exports_multi_resolution_ico(qtbot):
     import struct
 
+    from PySide6.QtCore import QSize
     from PySide6.QtGui import QImage
 
     from syslog_monitor.ui.icons import ICO_SIZES, app_ico_bytes, app_icon
@@ -362,7 +363,8 @@ def test_app_icon_exports_multi_resolution_ico(qtbot):
         assert width == (0 if size == 256 else size)
         image = QImage.fromData(data[offset:offset + length], "PNG")
         assert (image.width(), image.height()) == (size, size)
-        assert image.convertToFormat(QImage.Format_ARGB32_Premultiplied) == icon.pixmap(size).toImage()
+        # Compare physical ICO pixels independently of the screen's scaling.
+        assert image.convertToFormat(QImage.Format_ARGB32_Premultiplied) == icon.pixmap(QSize(size, size), 1.0).toImage()
 
 
 def test_refreshed_app_icon_preserves_status_and_transparency(qtbot):
@@ -377,8 +379,29 @@ def test_refreshed_app_icon_preserves_status_and_transparency(qtbot):
         assert images["stopped"] != images["error"]
         assert not any(
             color.alpha() and color.green() > color.red() + 30 and color.green() > color.blue() + 30
-            for y in range(size) for x in range(size)
+            for y in range(size) for x in range(round(29 * size / 64))
             for color in (images["running"].pixelColor(x, y),))
+
+
+@pytest.mark.parametrize("size", [64, 256])
+def test_app_magnifier_has_full_rainbow_in_every_status(qtbot, size):
+    from syslog_monitor.ui.icons import STATE_COLORS, app_pixmap
+
+    scale = size / 64
+    for state in STATE_COLORS:
+        image = app_pixmap(size, state).toImage()
+        hues = set()
+        for y in range(round(23 * scale), round(49 * scale)):
+            for x in range(round(31 * scale), round(56 * scale)):
+                distance_squared = ((x + 0.5) / scale - 43) ** 2 + ((y + 0.5) / scale - 35.5) ** 2
+                if not 9.5 ** 2 <= distance_squared <= 12.5 ** 2:
+                    continue
+                color = image.pixelColor(x, y)
+                if color.saturation() > 70 and color.value() > 150:
+                    hues.add(color.hsvHue() // 60)
+        assert set(range(6)) <= hues, (size, state, hues)
+        handle = image.pixelColor(round(55 * scale), round(48 * scale))
+        assert handle.blue() > handle.green() and handle.red() > handle.green()
 
 
 def test_app_icon_has_open_magnifier_and_colored_tray_states(qtbot):

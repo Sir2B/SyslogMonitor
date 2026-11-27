@@ -1,6 +1,16 @@
 """German UI translations."""
 
 GERMAN_TRANSLATIONS = {
+    "Highlighted messages only": "Nur hervorgehobene Meldungen",
+    "Filter highlighted messages": "Hervorgehobene Meldungen filtern",
+    "Match any enabled highlight rule, together with the other filters.":
+        "Mindestens eine aktive Highlight-Regel muss passen. Die anderen Filter gelten weiterhin.",
+    "Toggle filtering to messages matching enabled highlight rules.":
+        "Nach Meldungen mit passenden aktiven Highlight-Regeln filtern. Erneut klicken, um den Filter aufzuheben.",
+    "Click the Highlight counter beside the severity counts to filter highlighted messages only. "
+    "The other filters still apply. Click again, choose All, or reset filters to remove it.":
+        "Der Highlight-Zähler neben den Schweregraden filtert auf hervorgehobene Meldungen. "
+        "Die anderen Filter gelten weiterhin. Erneut klicken, Alle wählen oder die Filter zurücksetzen hebt ihn auf.",
     "Table settings and columns": "Tabelleneinstellungen und Spalten",
     "Message order": "Nachrichtenreihenfolge",
     "Newest at bottom": "Neueste unten",

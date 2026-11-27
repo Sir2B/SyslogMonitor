@@ -93,6 +93,27 @@ def test_navigation_icons_use_theme_and_selected_foreground(qapp, color):
                        for x in range(image.width()) for y in range(image.height())), (name, state)
 
 
+def test_about_selected_topic_keeps_visible_text_across_theme_changes(qtbot, restore_theme):
+    from syslog_monitor.ui.about_dialog import AboutDialog
+
+    dialog = AboutDialog()
+    qtbot.addWidget(dialog)
+    dialog.resize(1000, 600)
+    dialog.show()
+    for theme in ("light", "dark", "light"):
+        apply_theme(theme)
+        item = dialog.nav.item(1)
+        rect = dialog.nav.visualItemRect(item)
+        qtbot.mouseClick(dialog.nav.viewport(), Qt.LeftButton, pos=rect.center())
+        assert item.isSelected() and dialog.stack.currentIndex() == 1
+        image = dialog.nav.viewport().grab(rect.adjusted(12, 9, -12, -9)).toImage()
+        colors = {image.pixelColor(x, y).rgb()
+                  for x in range(image.width()) for y in range(image.height())}
+        palette = dialog.nav.palette()
+        assert palette.color(QPalette.Highlight).rgb() in colors
+        assert palette.color(QPalette.HighlightedText).rgb() in colors
+
+
 def test_dark_light_system_and_model_contrast(qtbot, restore_theme):
     app = QApplication.instance()
     apply_theme("system")

@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
 
 from syslog_monitor.events import FACILITY_NAMES, SEVERITY_NAMES
 from syslog_monitor.i18n import tr
-from syslog_monitor.query import QUICK_FIELDS, TEXT_MODE_WORDS, EventFilter, FilterRule
+from syslog_monitor.query import QUICK_FIELDS, TEXT_MODE_WORDS, EventFilter, FilterRule, HighlightRule
 from syslog_monitor.ui.flow_layout import FlowLayout
 from syslog_monitor.ui.match_options import MatchOptionsBar, options_label
 from syslog_monitor.ui.quick_filter import QuickFilterButton
@@ -178,6 +178,10 @@ class FilterBar(QWidget):
         self.facility.addItem(tr("All facilities"), None)
         for code, name in enumerate(FACILITY_NAMES):
             self.facility.addItem(f"{name} ({code})", code)
+        self._highlight_rules: tuple[HighlightRule, ...] = ()
+        self.highlight_only = QCheckBox(tr("Highlighted messages only"))
+        self.highlight_only.setToolTip(tr("Match any enabled highlight rule, together with the other filters."))
+        self.highlight_only.toggled.connect(self.changed)
 
         self.quick_buttons: dict[str, QuickFilterButton] = {}
         for column in QUICK_FIELDS:
@@ -263,7 +267,7 @@ class FilterBar(QWidget):
         editing = next((row for row in self.rule_rows
                         if self._editors.currentWidget() is row.editor), None)
         controls = (self.add_rule_button, self.rules_match, self.severity_button,
-                    *self.quick_buttons.values(), self.facility, self.reset_button)
+                    *self.quick_buttons.values(), self.facility, self.highlight_only, self.reset_button)
         for row in self.rule_rows:
             row.setVisible(editing is None or row is editing)
         for widget in controls:
@@ -332,7 +336,11 @@ class FilterBar(QWidget):
             rules_match=self.rules_match.currentData(),
             quick=tuple((column, tuple(sorted(button.selected())))
                         for column, button in self.quick_buttons.items() if button.selected()),
+            highlights=self._highlight_rules if self.highlight_only.isChecked() else None,
         )
+
+    def set_highlight_rules(self, rules: tuple[HighlightRule, ...]) -> None:
+        self._highlight_rules = rules
 
     def set_quick(self, column: str, values: set[str]) -> None:
         self.quick_buttons[column].set_selected(values)
@@ -348,6 +356,7 @@ class FilterBar(QWidget):
         return {
             "severities": [-1 if s is None else s for s in self.selected_severities()],
             "facility": self.facility.currentData(),
+            "highlight_only": self.highlight_only.isChecked(),
             "rules": [asdict(row.rule()) for row in self.rule_rows],
             "rules_match": self.rules_match.currentData(),
             "quick": {column: sorted(button.selected())
@@ -356,11 +365,17 @@ class FilterBar(QWidget):
 
     def restore_state(self, state: dict) -> None:
         """Restore without emitting ``changed`` for every widget."""
-        widgets = (self.facility, self.rules_match)
+        previous_highlight_only = self.highlight_only.isChecked()
+        widgets = (self.facility, self.rules_match, self.highlight_only)
         for widget in widgets:
             widget.blockSignals(True)
         try:
             self.facility.setCurrentIndex(max(0, self.facility.findData(state.get("facility"))))
+            highlight_only = state.get("highlight_only", False)
+            if not isinstance(highlight_only, bool):
+                log.warning("Invalid stored highlight-only filter: %r; disabling it", highlight_only)
+                highlight_only = False
+            self.highlight_only.setChecked(highlight_only)
             for row in list(self.rule_rows):
                 self.remove_rule(row)
             for rule in state.get("rules", []):
@@ -393,3 +408,5 @@ class FilterBar(QWidget):
             for widget in widgets:
                 widget.blockSignals(False)
         self._debounce.stop()
+        if self.highlight_only.isChecked() or previous_highlight_only != self.highlight_only.isChecked():
+            self.changed.emit()

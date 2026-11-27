@@ -114,7 +114,9 @@ class AboutDialog(QDialog):
         self.nav.setFont(font)
         self.nav.setStyleSheet(
             "QListWidget#aboutNav { padding: 6px; }"
-            "QListWidget#aboutNav::item { padding: 9px 12px; border-radius: 4px; }")
+            "QListWidget#aboutNav::item { padding: 9px 12px; border-radius: 4px; }"
+            "QListWidget#aboutNav::item:selected {"
+            " background: palette(highlight); color: palette(highlighted-text); }")
         self.nav.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.nav.setTextElideMode(Qt.ElideRight)
         self.nav.setSizeAdjustPolicy(QListWidget.AdjustIgnored)

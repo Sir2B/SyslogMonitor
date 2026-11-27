@@ -1,3 +1,4 @@
+import json
 import re
 from dataclasses import replace
 
@@ -66,6 +67,59 @@ def test_disabled_rules_are_ignored_including_required_rules(store, match):
 def test_filter_rule_enabled_requires_boolean():
     with pytest.raises(ValueError):
         FilterRule(enabled="false")
+
+
+def test_highlight_only_filter_combines_with_other_filters_everywhere(store, tmp_path):
+    from syslog_monitor.analysis import MODE_EXACT
+    from syslog_monitor.export import ExportOptions, export_events
+
+    q = fill(store, [
+        make_event(0, message="disk 1", app_name="app", severity=3),
+        make_event(1, message="disk 2", app_name="other", severity=3),
+        make_event(2, message="network", app_name="app", severity=3),
+        make_event(3, message="diskette", app_name="app", severity=3),
+        make_event(4, message="failure disk", app_name="app", severity=3),
+        make_event(5, message="DISK failed", app_name="app", severity=6),
+    ])
+    highlights = (HighlightRule("disk", whole_word=True),
+                  HighlightRule(r"fail(?:ure|ed)", regex=True),
+                  HighlightRule("network", enabled=False))
+    filters = EventFilter(
+        highlights=highlights, severities=frozenset({3}), rules_match="any",
+        rules=(FilterRule("app", "equals", "app"), FilterRule(value="network")))
+    try:
+        expected = {"disk 1", "failure disk"}
+        assert {row.message for row in q.fetch_older(filters, None, 20)} == expected
+        assert q.count(filters) == 2
+        assert q.time_bounds(filters) == (BASE_MS, BASE_MS + 4)
+        histogram = q.histogram(filters, BASE_MS, BASE_MS + 6, 6, active_highlights(highlights))
+        assert histogram.total == sum(histogram.highlights) == 2
+        assert q.find_match(filters, "network", TEXT_MODE_SUBSTRING) is None
+        assert q.find_match(filters, "disk", TEXT_MODE_SUBSTRING).message in expected
+        assert q.message_frequencies(filters, MODE_EXACT).total == 2
+        destination = tmp_path / "highlighted.jsonl"
+        result = export_events(store.path, destination,
+                               ExportOptions(period="custom", format="jsonl",
+                                             filters=filters.with_time(BASE_MS, BASE_MS + 6)),
+                               now_ms=BASE_MS + 6)
+        assert result.rows == 2
+        assert {json.loads(line)["message"] for line in destination.read_text(encoding="utf-8").splitlines()} == expected
+    finally:
+        q.close()
+
+
+@pytest.mark.parametrize("highlights", [(), (HighlightRule("disk", enabled=False),),
+                                       (HighlightRule("[", regex=True),)])
+def test_highlight_filter_with_no_active_rules_matches_nothing(store, highlights):
+    q = fill(store, [make_event(0, message="disk"), make_event(1, message="other")])
+    try:
+        assert q.count(EventFilter()) == 2
+        filters = EventFilter(highlights=highlights)
+        assert q.count(filters) == 0
+        assert q.fetch_older(filters, None, 20) == []
+        assert q.time_bounds(filters) is None
+    finally:
+        q.close()
 
 
 def fill(store, events):

@@ -54,6 +54,8 @@ GUIDE_SECTIONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         "in the current time range again. Active filters do not remove stored messages.",
         "Highlights color important text and can raise a desktop notification. Edit them from the "
         "highlight tool on the Logs page.",
+        "Click the Highlight counter beside the severity counts to filter highlighted messages only. "
+        "The other filters still apply. Click again, choose All, or reset filters to remove it.",
     )),
     ("timeline", "Timeline", (
         "The bar above the table shows when messages arrived and how severe they were. "

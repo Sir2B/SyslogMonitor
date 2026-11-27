@@ -9,7 +9,7 @@ import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from PySide6.QtCore import QDateTime, QEvent, QItemSelectionModel, QPoint, QSettings, QSize, Qt, QTimer, QUrl, Slot
+from PySide6.QtCore import QDateTime, QEvent, QItemSelectionModel, QPoint, QSettings, QSignalBlocker, QSize, Qt, QTimer, QUrl, Slot
 from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QColor, QDesktopServices, QKeySequence, QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDateTimeEdit, QGroupBox, QFrame, QHBoxLayout, QHeaderView, QLabel, QMainWindow,
@@ -339,12 +339,21 @@ class MainWindow(QMainWindow):
             self.legend_buttons[key] = button
         self.legend_highlights = QLabel()
         self.legend_highlights.setTextFormat(Qt.RichText)
+        self.legend_highlights.setCursor(Qt.PointingHandCursor)
+        self.legend_highlights.setFocusPolicy(Qt.StrongFocus)
+        self.legend_highlights.setAccessibleName(tr("Filter highlighted messages"))
+        self.legend_highlights.setToolTip(tr("Toggle filtering to messages matching enabled highlight rules."))
+        self.legend_highlights.setStyleSheet(
+            "QLabel { border: 1px solid palette(mid); border-radius: 3px; padding: 3px 5px; }"
+            "QLabel:hover { background: palette(midlight); }"
+            "QLabel:focus { border-color: palette(highlight); }")
         self.legend_highlights.hide()
         legend_layout.addWidget(self.legend_highlights)
         time_controls.addWidget(self.legend)
 
         self.model = EventTableModel(MAX_ROWS, self)
         self.highlights = HighlightPanel()
+        self.filter_bar.set_highlight_rules(self.highlights.rules())
         self.highlights.find_requested.connect(self.find_highlight)
         self.highlights.selected_rule_changed.connect(self._reset_highlight_navigation)
         self.highlight_label = self.highlights.summary
@@ -576,6 +585,7 @@ class MainWindow(QMainWindow):
                 widget.setTextInteractionFlags(Qt.NoTextInteraction)
         self._show_mcp_state()
         self._update_mode_label()
+        self.legend_highlights.installEventFilter(self)
 
     def _show_update(self, tag: str) -> None:
         if not self.service.settings.update_check_enabled:
@@ -712,7 +722,7 @@ class MainWindow(QMainWindow):
              else fts_query(rule.value) is not None)
         ]
         count = len(active_filters)
-        count += len(f.quick) + (f.facility is not None) + (f.severities is not None)
+        count += len(f.quick) + (f.facility is not None) + (f.severities is not None) + (f.highlights is not None)
         filter_summaries = [("≠ " if rule.operator == "not_equals" else "") + rule.value.strip()
                             for rule in active_filters]
         filter_summaries.extend(self.filter_bar.quick_buttons[column].text() for column, _ in f.quick)
@@ -720,6 +730,8 @@ class MainWindow(QMainWindow):
             filter_summaries.append(self.filter_bar.facility.currentText())
         if f.severities is not None:
             filter_summaries.append(self.filter_bar.severity_button.text())
+        if f.highlights is not None:
+            filter_summaries.append(self.filter_bar.highlight_only.text())
         active_highlights = self.highlights.active_rules()
         for name, total, summaries in (
             ("filter", count, filter_summaries),
@@ -889,6 +901,12 @@ class MainWindow(QMainWindow):
                     watched.setDown(False)
                 self._show_status_popup(watched)
                 return True
+        if watched is getattr(self, "legend_highlights", None):
+            mouse_click = event.type() == QEvent.MouseButtonRelease and event.button() == Qt.LeftButton
+            key_press = event.type() == QEvent.KeyPress and event.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space)
+            if mouse_click or key_press:
+                self.filter_bar.highlight_only.toggle()
+                return True
         return super().eventFilter(watched, event)
 
     def _section(self, name: str, title: str, color: str, tip: str, content: QWidget) -> QFrame:
@@ -1020,10 +1038,15 @@ class MainWindow(QMainWindow):
 
     def _highlight_changed(self) -> None:
         self.model.set_highlight_rules(self.highlights.rules())
+        self.filter_bar.set_highlight_rules(self.highlights.rules())
         self.highlights.invalidate_counts()
         self.highlight_label.setText(tr("Updating…") if self.highlights.active_rules() else tr("Off"))
         self.highlight_label.setToolTip("")
-        self._highlight_timer.start()
+        if self.filter_bar.highlight_only.isChecked():
+            self._highlight_timer.stop()
+            self.refresh_all()
+        else:
+            self._highlight_timer.start()
 
     # ---------------------------------------------------------- highlight alerts
     @Slot()
@@ -1088,16 +1111,19 @@ class MainWindow(QMainWindow):
                 f"QToolButton {{ color: {color}; font-weight: {weight}; border: 1px solid palette(mid); "
                 "border-radius: 3px; padding: 3px 5px; }"
                 "QToolButton:hover { background: palette(midlight); }")
-        if self.highlights.active_rules():
+        if self.highlights.active_rules() or self.filter_bar.highlight_only.isChecked():
             swatches = " ".join(
                 f"<span style='color:{rule.color}'>■</span>" for rule in hist.highlight_rules)
-            self.legend_highlights.setText(f"{swatches} {tr('Highlight')} {format_count(total_highlights)}")
+            text = f"{swatches} {tr('Highlight')} {format_count(total_highlights)}"
+            self.legend_highlights.setText(f"<b>{text}</b>" if self.filter_bar.highlight_only.isChecked() else text)
             self.legend_highlights.show()
         else:
             self.legend_highlights.hide()
 
     def _filter_severity(self, link: str) -> None:
         if link == "all":
+            with QSignalBlocker(self.filter_bar.highlight_only):
+                self.filter_bar.highlight_only.setChecked(False)
             self.filter_bar.set_severities(set(ALL_SEVERITIES))
             return
         cls = SeverityClass(int(link))

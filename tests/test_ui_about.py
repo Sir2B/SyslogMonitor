@@ -1,4 +1,5 @@
 import pytest
+from PySide6.QtCore import QEvent
 from PySide6.QtWidgets import QApplication
 
 from syslog_monitor import APP_DISPLAY_NAME, __version__
@@ -22,6 +23,8 @@ def test_about_dialog_shows_version_runtime_license_and_project_links(qtbot):
 
 @pytest.mark.parametrize("width, zoom, language", [(820, 1.0, "de"), (1600, 1.0, "en"), (1600, 1.5, "de")])
 def test_about_topics_have_spacious_navigation_and_bounded_unclipped_text(qtbot, width, zoom, language):
+    # Finish deferred window destruction before collecting app-wide zoom metrics.
+    QApplication.sendPostedEvents(None, QEvent.DeferredDelete)
     set_language(language)
     dialog = AboutDialog()
     qtbot.addWidget(dialog)

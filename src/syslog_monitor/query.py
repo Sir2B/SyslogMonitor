@@ -220,6 +220,7 @@ class EventFilter:
     rules_match: str = "all"
     # Quick filters: (column, allowed exact values); "" stands for a missing value.
     quick: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    highlights: tuple[HighlightRule, ...] | None = None  # None = no restriction; empty = no matches
 
     def __post_init__(self) -> None:
         if self.rules_match not in ("all", "any"):
@@ -318,6 +319,10 @@ def build_where(f: EventFilter) -> tuple[str, list]:
     if f.facility is not None:
         clauses.append("facility = ?")
         params.append(f.facility)
+    if f.highlights is not None:
+        expression, values = highlight_sql(active_highlights(f.highlights))
+        clauses.append(expression)
+        params.extend(values)
     for column, values in f.quick:
         known = sorted({value for value in values if value})
         parts = []

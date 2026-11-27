@@ -122,9 +122,13 @@ def app_pixmap(size: int = _DESIGN_SIZE, state: str = "running") -> QPixmap:
     for level, (y, width) in enumerate(((15, 37), (23.5, 20), (31.5, 17), (39.5, 17))):
         log_line(11, y, width, 5.5, level)
 
-    lens = QLinearGradient(35, 25, 57, 51)
-    lens.setColorAt(0, QColor.fromHsvF(hue, saturation * 0.18, 1.0))
-    lens.setColorAt(1, QColor.fromHsvF(hue, saturation * 0.8, 0.95))
+    lens = QLinearGradient(35, 24, 52, 47)
+    for position, color in (
+        (0, "#ff80c8"), (0.18, "#ff80ad"), (0.32, "#ffb572"),
+        (0.44, "#f7e978"), (0.57, "#80e5a2"), (0.70, "#54d3ee"),
+        (0.77, "#6787ff"), (0.86, "#a88bff"), (1, "#c0a5ff"),
+    ):
+        lens.setColorAt(position, QColor(color))
     painter.setPen(QPen(QBrush(lens), 5, Qt.SolidLine, Qt.RoundCap))
     painter.drawLine(QPointF(51.3, 44), QPointF(56.2, 49))
     painter.setPen(Qt.NoPen)

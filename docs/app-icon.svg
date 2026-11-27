@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>Syslog Monitor icon with rainbow magnifier</title>
+  <defs>
+    <linearGradient id="background" gradientUnits="userSpaceOnUse" x1="4" y1="4" x2="60" y2="60">
+      <stop stop-color="#233142"/>
+      <stop offset="1" stop-color="#172330"/>
+    </linearGradient>
+    <linearGradient id="line0">
+      <stop stop-color="#d2e9ff"/>
+      <stop offset="1" stop-color="#84bdf2"/>
+    </linearGradient>
+    <linearGradient id="line1">
+      <stop stop-color="#8bbff0"/>
+      <stop offset="1" stop-color="#67abeb"/>
+    </linearGradient>
+    <linearGradient id="line2">
+      <stop stop-color="#579ad9"/>
+      <stop offset="1" stop-color="#408dd6"/>
+    </linearGradient>
+    <linearGradient id="line3">
+      <stop stop-color="#3779b8"/>
+      <stop offset="1" stop-color="#2e679c"/>
+    </linearGradient>
+    <linearGradient id="rainbow" gradientUnits="userSpaceOnUse" x1="35" y1="24" x2="52" y2="47">
+      <stop stop-color="#ff80c8"/>
+      <stop offset="0.18" stop-color="#ff80ad"/>
+      <stop offset="0.32" stop-color="#ffb572"/>
+      <stop offset="0.44" stop-color="#f7e978"/>
+      <stop offset="0.57" stop-color="#80e5a2"/>
+      <stop offset="0.70" stop-color="#54d3ee"/>
+      <stop offset="0.77" stop-color="#6787ff"/>
+      <stop offset="0.86" stop-color="#a88bff"/>
+      <stop offset="1" stop-color="#c0a5ff"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="56" height="56" rx="10" fill="url(#background)"/>
+  <rect x="11" y="15" width="37" height="5.5" rx="2.75" fill="url(#line0)"/>
+  <rect x="11" y="23.5" width="20" height="5.5" rx="2.75" fill="url(#line1)"/>
+  <rect x="11" y="31.5" width="17" height="5.5" rx="2.75" fill="url(#line2)"/>
+  <rect x="11" y="39.5" width="17" height="5.5" rx="2.75" fill="url(#line3)"/>
+  <path d="M51.3 44 L56.2 49" fill="none" stroke="url(#rainbow)" stroke-width="5" stroke-linecap="round"/>
+  <circle cx="43" cy="35.5" r="11" fill="url(#background)"/>
+  <rect x="35.5" y="30.5" width="12" height="4.5" rx="2.25" fill="url(#line1)"/>
+  <rect x="35" y="37.5" width="11" height="4.5" rx="2.25" fill="url(#line2)"/>
+  <circle cx="43" cy="35.5" r="11" fill="none" stroke="url(#rainbow)" stroke-width="2.5"/>
+</svg>

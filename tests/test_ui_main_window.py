@@ -2,7 +2,7 @@
 
 import time
 import pytest
-from PySide6.QtCore import QAbstractAnimation, QPoint, QRect, QSettings, Qt
+from PySide6.QtCore import QAbstractAnimation, QPoint, QRect, QSettings, QSize, Qt
 from PySide6.QtWidgets import QApplication
 from syslog_monitor.query import FilterRule, HighlightRule
 from ui_test_helpers import send
@@ -376,8 +376,8 @@ def test_sidebar_navigation_is_compact_expandable_and_stateful(qtbot, window):
     from syslog_monitor.ui.icons import app_pixmap
 
     expected_icon = app_pixmap().toImage()
-    assert window.windowIcon().pixmap(64).toImage() == expected_icon
-    assert window.sidebar.mark.icon().pixmap(64).toImage() == expected_icon
+    assert window.windowIcon().pixmap(QSize(64, 64), 1.0).toImage() == expected_icon
+    assert window.sidebar.mark.icon().pixmap(QSize(64, 64), 1.0).toImage() == expected_icon
     assert window.current_page == "logs"
     assert list(window.sidebar.buttons) == [
         "search", "logs", "analysis", "import", "export", "validation", "receive", "settings", "about",
@@ -766,6 +766,54 @@ def test_disabling_filter_updates_table_and_saved_state(qtbot, window):
     window._restore_ui_state()
     assert not window.filter_bar.rule_rows[0].enabled.isChecked()
     qtbot.waitUntil(lambda: window.model.rowCount() == 2, timeout=5000)
+
+
+def test_highlight_counter_filters_updates_and_restores_without_losing_other_filters(qtbot, window):
+    send(window, "<131>Nov  6 00:00:00 host app: disk 1",
+         "<131>Nov  6 00:00:00 host other: disk 2",
+         "<134>Nov  6 00:00:00 host app: network",
+         "<134>Nov  6 00:00:00 host app: failure")
+    qtbot.waitUntil(lambda: window.model.rowCount() == 4)
+    window.highlights.restore_state([{"text": "disk", "whole_word": True}])
+    window.filter_bar.add_rule(FilterRule("app", "equals", "app"))
+    qtbot.waitUntil(lambda: window.model.rowCount() == 3 and window.legend_highlights.isVisible())
+    qtbot.mouseClick(window.legend_highlights, Qt.LeftButton)
+    qtbot.waitUntil(lambda: window.model.rowCount() == 1 and window.model.row_at(0).message == "disk 1")
+    assert window.filter_bar.highlight_only.isChecked()
+    assert window.panel_buttons["filter"].text() == "2"
+    window._save_ui_state()
+    window.legend_highlights.setFocus()
+    qtbot.keyClick(window.legend_highlights, Qt.Key_Space)
+    qtbot.waitUntil(lambda: window.model.rowCount() == 3)
+    window._restore_ui_state()
+    qtbot.waitUntil(lambda: window.model.rowCount() == 1 and window.model.row_at(0).message == "disk 1")
+    assert window.filter_bar.highlight_only.isChecked()
+
+    window.highlights.restore_state([{"text": "network"}])
+    qtbot.waitUntil(lambda: window.model.rowCount() == 1 and window.model.row_at(0).message == "network")
+    window.show_page("export")
+    assert window._export_dialog._filters.highlights == window.highlights.rules()
+    window.show_page("analysis")
+    qtbot.waitUntil(lambda: window._analysis_page.report is not None and not window._analysis_page.busy)
+    assert window._analysis_page.report.total == 1
+    window.show_page("logs")
+    window.highlights.restore_state([{"text": "network", "enabled": False}])
+    qtbot.waitUntil(lambda: window.model.rowCount() == 0 and window.legend_highlights.isVisible())
+    qtbot.mouseClick(window.legend_highlights, Qt.LeftButton)
+    qtbot.waitUntil(lambda: window.model.rowCount() == 3)
+    window.highlights.restore_state([{"text": "network"}])
+    qtbot.waitUntil(window.legend_highlights.isVisible)
+    qtbot.mouseClick(window.legend_highlights, Qt.LeftButton)
+    qtbot.waitUntil(lambda: window.model.rowCount() == 1)
+    window.legend_buttons["all"].click()
+    qtbot.waitUntil(lambda: window.model.rowCount() == 3)
+    assert not window.filter_bar.highlight_only.isChecked()
+    assert len(window.filter_bar.rule_rows) == 1
+    qtbot.mouseClick(window.legend_highlights, Qt.LeftButton)
+    qtbot.waitUntil(lambda: window.model.rowCount() == 1)
+    window.filter_bar.reset()
+    qtbot.waitUntil(lambda: window.model.rowCount() == 4)
+    assert window.filter_bar.current_filter().highlights is None
 
 
 def test_hidden_filter_rules_still_apply_during_editing(qtbot, window):
