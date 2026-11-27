@@ -3,7 +3,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 
 import pytest
-from PySide6.QtCore import QByteArray, QObject, Signal
+from PySide6.QtCore import QByteArray, QObject, Qt, Signal
 from PySide6.QtNetwork import QNetworkReply, QNetworkRequest
 from PySide6.QtWidgets import QApplication
 
@@ -194,7 +194,7 @@ def test_update_preference_round_trip_and_validation(qtbot, tmp_path):
     assert "Update check setting must be true or false." in Settings(update_check_enabled="yes").validate()
 
 
-def test_update_notice_opens_official_page_without_popup(window, monkeypatch):
+def test_update_notice_opens_official_page_from_status_popup(qtbot, window, monkeypatch):
     from syslog_monitor.ui.main_window import QDesktopServices
 
     urls = []
@@ -203,8 +203,13 @@ def test_update_notice_opens_official_page_without_popup(window, monkeypatch):
     window.update_checker.available.emit("v99.0.0")
     assert "Update available: v99.0.0" in window.update_label.text()
     assert not window.update_label.isHidden()
-    window.update_label.linkActivated.emit("update")
+    qtbot.mouseClick(window.update_label, Qt.LeftButton)
+    popup = window.status_popups[window.update_label]
+    assert popup.popup.isVisible()
+    assert 'href="status:update"' in popup.label.text()
+    popup.label.linkActivated.emit("status:update")
     assert urls == [update_check.DOWNLOAD_URL]
+    assert not popup.popup.isVisible()
     assert QApplication.activeModalWidget() is None
 
 
