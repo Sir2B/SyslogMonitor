@@ -27,7 +27,9 @@ CLASS_COLORS = {
 STACK_ORDER = (SeverityClass.ERROR, SeverityClass.WARNING, SeverityClass.UNKNOWN,
                SeverityClass.INFO, SeverityClass.DEBUG)
 ERROR_STRIP_PX = 5
-HIGHLIGHT_STRIP_PX = 6
+HIGHLIGHT_STRIP_PX = 8
+HIGHLIGHT_LANE_PX = 6
+HIGHLIGHT_MARKER_WIDTH_PX = 5
 AXIS_PX = 18
 PX_PER_BUCKET = 3
 DRAG_THRESHOLD_PX = 4
@@ -70,7 +72,7 @@ class MinimapWidget(QWidget):
 
     @staticmethod
     def _highlight_height(hist: Histogram) -> int:
-        return max(HIGHLIGHT_STRIP_PX, len(hist.highlight_rules) * 3)
+        return max(HIGHLIGHT_STRIP_PX, len(hist.highlight_rules) * HIGHLIGHT_LANE_PX)
 
     def set_marker(self, time_ms: int | None) -> None:
         self.set_selected_times(() if time_ms is None else (time_ms,))
@@ -169,11 +171,12 @@ class MinimapWidget(QWidget):
                     lane_height = self._highlight_height(hist) / len(hist.highlight_rules)
                     for j, rule in enumerate(hist.highlight_rules):
                         if hist.highlight_counts[i][j]:
-                            painter.fillRect(QRectF(x, top + j * lane_height, max(width, 3.0),
-                                                    lane_height), QColor(rule.color))
+                            painter.fillRect(QRectF(x, top + j * lane_height,
+                                                    max(width, HIGHLIGHT_MARKER_WIDTH_PX), lane_height),
+                                             QColor(rule.color))
                 else:
-                    painter.fillRect(QRectF(x, top, max(width, 3.0), HIGHLIGHT_STRIP_PX),
-                                     HIGHLIGHT_COLOR)
+                    painter.fillRect(QRectF(x, top, max(width, HIGHLIGHT_MARKER_WIDTH_PX),
+                                            HIGHLIGHT_STRIP_PX), HIGHLIGHT_COLOR)
 
     def _paint_axis(self, painter: QPainter, hist: Histogram) -> None:
         painter.setPen(self.palette().color(QPalette.Text))

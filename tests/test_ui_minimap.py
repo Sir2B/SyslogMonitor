@@ -1,3 +1,4 @@
+import pytest
 from PySide6.QtCore import QPoint, Qt
 
 from syslog_monitor.events import SeverityClass
@@ -142,5 +143,33 @@ def test_multiple_highlight_colors_have_separate_lanes(qtbot):
                               rules, [[0, 0], [1, 1], [0, 0], [0, 0]]))
     image = w.grab().toImage()
     assert image.pixelColor(120, 8) == QColor("#00796b")
-    assert image.pixelColor(120, 11) == QColor("#ffff00")
+    assert image.pixelColor(120, 14) == QColor("#ffff00")
     assert image.pixelColor(120, 3).red() > 150  # error strip stays intact
+
+
+@pytest.mark.parametrize("dark", [False, True])
+def test_narrow_highlight_markers_are_larger_without_outline(qtbot, monkeypatch, dark):
+    from PySide6.QtGui import QColor
+
+    monkeypatch.setattr("syslog_monitor.ui.minimap.is_dark", lambda: dark)
+    widget = MinimapWidget()
+    qtbot.addWidget(widget)
+    widget.resize(401, 80)
+    counts = [[0] * 5 for _ in range(200)]
+    counts[50][SeverityClass.ERROR] = 1
+    counts[51][SeverityClass.INFO] = 100
+    highlights = [0] * 200
+    highlights[50] = 1
+    rules = (HighlightRule("light highlight", "#ffff00"),)
+    per_rule = [[0] for _ in counts]
+    per_rule[50][0] = 1
+    widget.set_histogram(Histogram(0, 200_000, counts, highlights, rules, per_rule))
+    widget.show()
+    image = widget.grab().toImage()
+    assert all(image.pixelColor(x, y) == QColor("#ffff00")
+               for x in range(100, 105) for y in range(7, 15))
+    assert image.pixelColor(99, 10) == image.pixelColor(90, 10)
+    assert image.pixelColor(105, 10) == image.pixelColor(90, 10)
+    assert image.pixelColor(100, 3).red() > 150
+    widget.set_visible_range(0, 200_000)
+    assert widget.grab().toImage().pixelColor(100, 10) != QColor("#ffff00")
