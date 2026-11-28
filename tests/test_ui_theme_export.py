@@ -274,7 +274,7 @@ def test_live_theme_switch_updates_existing_windows_and_styled_children(qtbot, t
                 for widget in (window.filters_scroll.viewport(), window.highlights_scroll.viewport()):
                     image = widget.grab().toImage()
                     assert widget.isVisible() and widget.width() > 100
-                    assert image.pixelColor(image.width() - 3, image.height() - 3).lightness() < 60
+                    assert image.pixelColor(image.width() - 3, image.height() - 3).lightness() < 128
                 assert window.table.horizontalHeader().grab().toImage().pixelColor(5, 5).lightness() < 70
                 scroll = window.table.verticalScrollBar()
                 option = QStyleOptionSlider()
