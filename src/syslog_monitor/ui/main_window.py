@@ -40,6 +40,7 @@ from syslog_monitor.ui.info_button import InfoButton
 from syslog_monitor.ui.collapsible_panel import ExpandableTool
 from syslog_monitor.ui.about_dialog import AboutDialog
 from syslog_monitor.ui.analysis_page import AnalysisPage
+from syslog_monitor.ui.boot_compare_dialog import BootCompareDialog, DatabaseBootCompareService
 from syslog_monitor.ui.diagnostics_dialog import DiagnosticsDialog
 from syslog_monitor.ui.export_dialog import ExportDialog
 from syslog_monitor.ui.import_dialog import ImportDialog
@@ -79,7 +80,7 @@ CUSTOM_RANGE_INDEX = len(RANGE_PRESETS)  # extra combo entry "From / To"
 DATETIME_FORMAT = "yyyy-MM-dd HH:mm:ss"
 # Mid tones that stay readable on light and dark backgrounds.
 SECTION_COLORS = {"filter": "#1e88e5", "highlight": "#9c4dcc", "search": "#00897b"}
-PAGES = ("logs", "analysis", "import", "export", "validation", "settings", "about")
+PAGES = ("logs", "analysis", "compare", "import", "export", "validation", "settings", "about")
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,6 +130,7 @@ class MainWindow(QMainWindow):
         self._import_dialog: ImportDialog | None = None
         self._diagnostics_dialog: DiagnosticsDialog | None = None
         self._analysis_page: AnalysisPage | None = None
+        self._compare_page: BootCompareDialog | None = None
         self._settings_page: SettingsDialog | None = None
         self._pages: dict[str, QWidget] = {}
         self.current_page = "logs"
@@ -234,6 +236,9 @@ class MainWindow(QMainWindow):
         self.analysis_action = QAction(tr("Analysis"), self)
         self.analysis_action.setToolTip(tr("How often each message occurred"))
         self.analysis_action.triggered.connect(lambda: self.show_page("analysis"))
+        self.compare_action = QAction(tr("Compare starts"), self)
+        self.compare_action.setToolTip(tr("Compare logs from two system starts"))
+        self.compare_action.triggered.connect(lambda: self.show_page("compare"))
         self.quit_action = QAction(tr("Quit"), self, shortcut=QKeySequence("Ctrl+Q"))
         self.quit_action.setToolTip(tr("Choose minimize or quit (Ctrl+Q)"))
         self.quit_action.triggered.connect(self.show_quit_popup)
@@ -512,6 +517,7 @@ class MainWindow(QMainWindow):
         for name, action in (
             ("logs", self.logs_action),
             ("analysis", self.analysis_action),
+            ("compare", self.compare_action),
             ("import", self.import_action),
             ("export", self.export_action),
             ("validation", self.diagnostics_action),
@@ -611,7 +617,7 @@ class MainWindow(QMainWindow):
         self.zoom_reset_action.triggered.connect(lambda: self.zoom_controller.set_zoom(1.0))
 
     def _install_global_search(self) -> None:
-        actions = [self.logs_action, self.analysis_action, self.import_action, self.export_action,
+        actions = [self.logs_action, self.analysis_action, self.compare_action, self.import_action, self.export_action,
                    self.diagnostics_action, self.settings_action, self.about_action]
         self.focus_search_action.setIcon(self.panel_buttons["search"].icon())
         for name, title in (("filter", tr("Filter")), ("highlight", tr("Highlights"))):
@@ -1015,7 +1021,7 @@ class MainWindow(QMainWindow):
     # ---------------------------------------------------------------- loading
     def _on_query_error(self, message: str) -> None:
         self.statusBar().showMessage(tr("Query error: {message}", message=message), 10000)
-        if self.search_result.text() == tr("Searching…"):
+        if self.search_result.text() in (tr("Searching…"), tr("Opening original log message…")):
             self.search_result.setText(tr("Search failed: {message}", message=message))
 
     @Slot()
@@ -1149,6 +1155,123 @@ class MainWindow(QMainWindow):
         self._update_selection_marker()
 
     # ------------------------------------------------------------ navigation
+    def _compare_log_status(self, text: str) -> None:
+        self.search_result.setText(text)
+        self.search_result.setToolTip(text)
+        self.statusBar().showMessage(text, 15000)
+
+    @Slot(object)
+    def open_compare_log(self, message: object) -> None:
+        """Open a comparison's exact source cursor, keeping paging and UI filters aligned."""
+        self.show_page("logs")
+        self.set_live(False)
+        cursor = getattr(message, "cursor", None)
+        source = getattr(message, "source_path", None)
+        if (not isinstance(cursor, tuple) or len(cursor) != 2
+                or not all(type(value) is int for value in cursor) or not isinstance(source, Path)):
+            self._compare_log_status(tr("Original log message is unavailable"))
+            return
+        source = source.resolve()
+        if source != self._db_path.resolve():
+            self._compare_log_status(tr("Original log message belongs to another database"))
+            return
+        self._custom_timer.stop()
+        self.filter_bar._debounce.stop()
+        self.queries.new_generation()
+        generation = self.queries.generation
+        self.log_view.cancel()
+        self._reset_search()
+        self._reset_highlight_navigation()
+        state = self.filter_bar.state()
+        zoom, range_index, custom = self._zoom, self.range_combo.currentIndex(), self.custom_bounds()
+        f = self.list_filter()
+        range_bounds = _range_bounds(_now_ms(), self._range_duration(), custom)
+
+        def contains(bounds: Bounds) -> bool:
+            start, end = bounds
+            return (start is None or cursor[0] >= start) and (end is None or cursor[0] < end)
+
+        reset_zoom = zoom is not None and not contains(zoom)
+        reset_range = not contains(range_bounds) and (zoom is None or reset_zoom)
+        bounds = (None, None) if reset_range else (range_bounds if reset_zoom else (f.start_ms, f.end_ms))
+        self._compare_log_status(tr("Opening original log message…"))
+
+        def has_anchor(context) -> bool:
+            # fetch_context can return the preceding neighbour when the anchor is absent.
+            return bool(context[1] and context[1][0].cursor == cursor)
+
+        def job(runner: QueryRunner):
+            context = runner.fetch_context(f, cursor, PAGE_SIZE + 1, PAGE_SIZE // 2 + 1)
+            if has_anchor(context):
+                return context, False
+            event = runner.get_event(cursor[1])
+            if event is None or event.received_at != cursor[0]:
+                return None, False
+            base = f.with_time(None, None)
+            reset_filters = not has_anchor(runner.fetch_context(base, cursor, 1, 0))
+            target_filter = (EventFilter() if reset_filters else base).with_time(*bounds)
+            context = runner.fetch_context(target_filter, cursor, PAGE_SIZE + 1, PAGE_SIZE // 2 + 1)
+            return (context if has_anchor(context) else None), reset_filters
+
+        def is_current() -> bool:
+            return (generation == self.queries.generation and source == self._db_path.resolve()
+                    and state == self.filter_bar.state() and zoom == self._zoom
+                    and range_index == self.range_combo.currentIndex() and custom == self.custom_bounds())
+
+        def apply(result) -> None:
+            if not is_current():
+                return
+            context, reset_filters = result
+            if context is None:
+                self._compare_log_status(tr("Original log message no longer exists"))
+                return
+            changes = []
+            if reset_filters:
+                answer = QMessageBox.question(
+                    self, tr("Open original log message"),
+                    tr("The original message is excluded by the active filters. Opening it will "
+                       "disable filter rules (their definitions are retained), select all severities "
+                       "and facilities, clear quick filters, and turn off highlight-only filtering. "
+                       "These changes also apply to subsequent paging. Continue?"),
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+                # The modal dialog runs an event loop: the source or filters may change meanwhile.
+                if not is_current():
+                    return
+                if answer != QMessageBox.Yes:
+                    self._compare_log_status(tr("Opening original log message cancelled; filters unchanged"))
+                    return
+                # Retain rule definitions: users can re-enable them after inspecting the source.
+                with QSignalBlocker(self.filter_bar):
+                    for row in self.filter_bar.rule_rows:
+                        row.enabled.setChecked(False)
+                    self.filter_bar.set_severities(set(ALL_SEVERITIES))
+                    self.filter_bar.facility.setCurrentIndex(0)
+                    self.filter_bar.highlight_only.setChecked(False)
+                    for column in self.filter_bar.quick_buttons:
+                        self.filter_bar.set_quick(column, set())
+                self.filter_bar._debounce.stop()
+                changes.append(tr("filters disabled (rules retained; severity, facility, quick filters and highlight-only cleared)"))
+                self._update_panel_counts()
+            if reset_zoom:
+                self._zoom = None
+                self.reset_zoom_action.setEnabled(False)
+                changes.append(tr("zoom reset"))
+            if reset_range:
+                with QSignalBlocker(self.range_combo):
+                    self.range_combo.setCurrentIndex(len(RANGE_PRESETS) - 1)
+                self._range_index = self.range_combo.currentIndex()
+                self.custom_range.hide()
+                changes.append(tr("time range changed to All"))
+            self._update_mode_label()
+            self.log_view.show_context(context)
+            text = tr("Original log message selected")
+            if changes:
+                text += " · " + "; ".join(changes)
+            self._compare_log_status(text)
+            self._request_histogram()
+
+        self.queries.submit(job, apply)
+
     def _reset_search(self) -> None:
         self._search_revision += 1
         self._search_cursor = None
@@ -1338,6 +1461,8 @@ class MainWindow(QMainWindow):
             client.set_db_file(path)
         if self._analysis_page is not None:
             self._analysis_page.queries.set_db_file(path)
+        if self._compare_page is not None:
+            self._compare_page.refresh(DatabaseBootCompareService(path, self.service.settings.boot_marker))
         if self._export_dialog is not None:
             self._export_dialog._db_path = path
         # Relative ranges ("last hour") would hide an archive: show all of it.
@@ -1634,6 +1759,12 @@ class MainWindow(QMainWindow):
             if name == "analysis":
                 dialog = AnalysisPage(self._db_path, self.list_filter, self)
                 self._analysis_page = dialog
+            elif name == "compare":
+                dialog = BootCompareDialog(
+                    DatabaseBootCompareService(self._db_path, self.service.settings.boot_marker),
+                    self, embedded=True)
+                dialog.open_log_requested.connect(self.open_compare_log)
+                self._compare_page = dialog
             elif name == "import":
                 dialog = ImportDialog(self.service.db_path, self, embedded=True)
                 dialog.imported.connect(self.refresh_all)
@@ -1715,6 +1846,8 @@ class MainWindow(QMainWindow):
             return
         if not self.service.apply_settings(new):
             QMessageBox.warning(self, tr("Receiving"), self.service.snapshot().listener_error)
+        if self._compare_page is not None and new.boot_marker != old.boot_marker:
+            self._compare_page.refresh(DatabaseBootCompareService(self._db_path, new.boot_marker))
         self.update_checker.set_enabled(new.update_check_enabled)
         if not new.update_check_enabled:
             self.update_label.hide()
@@ -1807,6 +1940,8 @@ class MainWindow(QMainWindow):
         self.update_checker.shutdown()
         if self._analysis_page is not None:
             self._analysis_page.shutdown()
+        if self._compare_page is not None:
+            self._compare_page.shutdown(wait=True)
         if self._export_dialog is not None:
             self._export_dialog.shutdown()
         if self._import_dialog is not None:

@@ -1,6 +1,100 @@
 """German UI translations."""
 
 GERMAN_TRANSLATIONS = {
+    "Compare starts": "Starts vergleichen",
+    "Compare logs from two system starts": "Logs zweier Systemstarts vergleichen",
+    "Boot log comparison": "Systemstarts vergleichen",
+    "Comparison": "Vergleich",
+    "Status": "Status",
+    "Missing": "Fehlt",
+    "(missing)": "(fehlt)",
+    "Same": "Gleich",
+    "Match (normalized)": "Normalisiert gleich",
+    "Duration:": "Dauer:",
+    "Next red difference": "Nächster roter Unterschied",
+    "Next yellow difference": "Nächster gelber Unterschied",
+    "Jump to the next message present on only one side.":
+        "Zur nächsten Meldung springen, die nur auf einer Seite vorkommt.",
+    "Jump to the next normalized match with different original text.":
+        "Zur nächsten normalisiert gleichen Meldung mit unterschiedlichem Originaltext springen.",
+    "Difference overview": "Unterschiedsübersicht",
+    "Loading": "Laden",
+    "Loading devices and boots…": "Geräte und Systemstarts werden geladen…",
+    "Go to original message": "Zur Originalmeldung springen",
+    "Original log message is unavailable": "Die Originalmeldung ist nicht verfügbar",
+    "Original log message belongs to another database": "Die Originalmeldung gehört zu einer anderen Datenbank",
+    "Opening original log message…": "Originalmeldung wird geöffnet…",
+    "Original log message no longer exists": "Die Originalmeldung ist nicht mehr vorhanden",
+    "Open original log message": "Originalmeldung öffnen",
+    "The original message is excluded by the active filters. Opening it will "
+    "disable filter rules (their definitions are retained), select all severities "
+    "and facilities, clear quick filters, and turn off highlight-only filtering. "
+    "These changes also apply to subsequent paging. Continue?":
+        "Die Originalmeldung wird durch aktive Filter ausgeschlossen. Zum Öffnen werden Filterregeln "
+        "deaktiviert (ihre Definitionen bleiben erhalten), alle Schweregrade und Facilities ausgewählt, "
+        "Schnellfilter gelöscht und der Nur-Highlights-Filter ausgeschaltet. Diese Änderungen gelten "
+        "auch beim weiteren Blättern. Fortfahren?",
+    "Opening original log message cancelled; filters unchanged":
+        "Öffnen der Originalmeldung abgebrochen; Filter unverändert",
+    "filters disabled (rules retained; severity, facility, quick filters and highlight-only cleared)":
+        "Filter deaktiviert (Regeln erhalten; Schweregrad, Facility, Schnellfilter und Nur-Highlights zurückgesetzt)",
+    "zoom reset": "Zoom zurückgesetzt",
+    "time range changed to All": "Zeitraum auf Alle gesetzt",
+    "Original log message selected": "Originalmeldung ausgewählt",
+    "Red: unmatched messages. Yellow: matching messages with different original text. "
+    "Click a marker lane to jump to a difference.":
+        "Rot: einseitige Meldungen. Gelb: passende Meldungen mit unterschiedlichem Originaltext. "
+        "Eine Markierungsspur anklicken, um zu einem Unterschied zu springen.",
+    "Left": "Links",
+    "Right": "Rechts",
+    "Device:": "Gerät:",
+    "Boot:": "Systemstart:",
+    "Tolerate reordered messages": "Vertauschte Meldungen tolerieren",
+    " seconds": " Sekunden",
+    "Duration (seconds, 0 = entire boot):": "Dauer (Sekunden, 0 = gesamter Start):",
+    "Compare this many seconds from each start. 0 compares the entire available boot.":
+        "So viele Sekunden ab jedem Start vergleichen. 0 vergleicht den gesamten verfügbaren Start.",
+    "Numbers in message text are ignored, including numbers in addresses and identifiers.":
+        "Zahlen im Nachrichtentext werden ignoriert, auch in Adressen und Kennungen.",
+    "Reordered messages must be within this interval in both starts. "
+    "Messages in the same order can occur at different relative times.":
+        "Vertauschte Meldungen müssen bei beiden Starts innerhalb dieses Zeitfensters liegen. "
+        "Meldungen in gleicher Reihenfolge dürfen zu unterschiedlichen relativen Zeiten auftreten.",
+    "Reordering window:": "Zeitfenster für Vertauschungen:",
+    "Reload devices and boots": "Geräte und Starts neu laden",
+    "Compare": "Vergleichen",
+    "Only message text is compared; severity and application are not. "
+    "Missing logs, logs truncated by retention, and a boot still in progress can affect comparison results. "
+    "Matching is heuristic; very complex comparisons may require a shorter duration.":
+        "Verglichen wird nur der Nachrichtentext, nicht Schweregrad oder Anwendung. "
+        "Fehlende oder durch Aufbewahrungsregeln abgeschnittene Logs sowie noch laufende Starts "
+        "können das Vergleichsergebnis beeinflussen. Die Zuordnung ist heuristisch; bei sehr "
+        "komplexen Vergleichen kann eine kürzere Dauer nötig sein.",
+    "Comparison is too complex for the current time range. Limit the duration and try again.":
+        "Der Vergleich ist für den gewählten Zeitraum zu komplex. Bitte die Dauer begrenzen und erneut versuchen.",
+    "A non-empty boot marker is required": "Ein nicht leerer Startmarker ist erforderlich.",
+    "Common": "Gemeinsam",
+    "Only left": "Nur links",
+    "Only right": "Nur rechts",
+    "Frequencies": "Häufigkeiten",
+    "Relative time (left)": "Relative Zeit (links)",
+    "Original text (left)": "Originaltext (links)",
+    "Relative time (right)": "Relative Zeit (rechts)",
+    "Original text (right)": "Originaltext (rechts)",
+    "Relative time": "Relative Zeit",
+    "Original text": "Originaltext",
+    "Message example": "Beispielnachricht",
+    "Left count": "Anzahl links",
+    "Right count": "Anzahl rechts",
+    "Left − right": "Links − rechts",
+    "Select a row to inspect the full original text.": "Eine Zeile auswählen, um den vollständigen Originaltext anzuzeigen.",
+    "Select two boots to compare.": "Zwei Systemstarts zum Vergleichen auswählen.",
+    "Error: {error}": "Fehler: {error}",
+    "No devices available.": "Keine Geräte vorhanden.",
+    "No boots available for the selected device.": "Keine Starts für das ausgewählte Gerät vorhanden.",
+    "Comparing…": "Vergleich läuft…",
+    "Common: {common} · Only left: {left} · Only right: {right}":
+        "Gemeinsam: {common} · Nur links: {left} · Nur rechts: {right}",
     "Highlighted messages only": "Nur hervorgehobene Meldungen",
     "Filter highlighted messages": "Hervorgehobene Meldungen filtern",
     "Match any enabled highlight rule, together with the other filters.":

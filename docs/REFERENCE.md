@@ -567,6 +567,42 @@ The summary line states when a limit applied. Counting runs on a separate backgr
 connection and is cancelled when options change; worst-case similar-text grouping of
 2,000 completely different patterns took about 4.5 s on a 100,000-message database.
 
+### Boot log comparison
+
+**Compare starts** compares two selected boots, from the same or different devices,
+in the currently selected live database or archive. Starts are identified by the
+configured boot marker (Settings; multiple marker texts are separated by `;`).
+Reload the list to pick up newly received starts. A boot includes its marker and ends
+immediately before the next marker of that device. A duration in seconds limits both
+boots from their respective markers; `0` compares the entire available boots.
+An animated indicator above the selectors is shown while devices and starts are loading.
+
+Only message text is compared; fields such as severity and application are not.
+Reception timestamps are not compared. ISO 8601 and RFC 3164 timestamps embedded in
+message text are also ignored. By default numbers in message text are ignored and
+messages may swap order within three seconds; both options can be disabled or the
+window changed. Each pair of
+crossing messages must be within that window in both boots. Differences in the total
+elapsed time between otherwise ordered messages do not prevent a match.
+
+Results show both logs side by side, with aligned rows and synchronized scrolling.
+Messages present on only one side are red; the missing side is grey and hatched.
+Normalized matches whose original texts differ are yellow. Buttons jump to the next
+red or yellow difference, wrapping at the end. The overview on the right shows red
+and yellow markers in separate lanes; clicking a lane jumps to the nearest difference.
+Markers represent positions in the result list, not elapsed time.
+Right-click a message on either side and choose **Go to original message** to open
+that exact event on the Logs page. Missing-side placeholders have no original event.
+If active filters exclude it, confirmation is required before changing them; filter
+rule definitions are retained but disabled. A restrictive time range or zoom is
+expanded when necessary, and the changes are reported in the status bar.
+Frequencies are available on a separate tab. The original text and relative reception time remain
+visible. Matching is heuristic, so ambiguous
+repetitions need manual inspection. Very complex comparisons fail with a visible error;
+choose a shorter duration and retry rather than relying on a truncated result. Missing
+or expired messages, missing markers, and boots still in progress can affect the result.
+Only recorded messages in the selected database are compared.
+
 ### Import
 
 The **Import** page adds messages from a file to the stored log in a background thread;

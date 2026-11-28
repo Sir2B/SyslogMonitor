@@ -380,7 +380,7 @@ def test_sidebar_navigation_is_compact_expandable_and_stateful(qtbot, window):
     assert window.sidebar.mark.icon().pixmap(QSize(64, 64), 1.0).toImage() == expected_icon
     assert window.current_page == "logs"
     assert list(window.sidebar.buttons) == [
-        "search", "logs", "analysis", "import", "export", "validation", "receive", "settings", "about",
+        "search", "logs", "analysis", "compare", "import", "export", "validation", "receive", "settings", "about",
         "quit"]
     collapsed_width = window.sidebar.width()
     compact_icon = window.sidebar.buttons["logs"].iconSize()
@@ -406,14 +406,252 @@ def test_sidebar_navigation_is_compact_expandable_and_stateful(qtbot, window):
     window._ui_state.setValue("sidebar_expanded", True)
     window._restore_ui_state()
     assert window.sidebar.expanded
-    for name in ("analysis", "export", "settings", "about", "validation", "logs"):
+    for name in ("analysis", "compare", "export", "settings", "about", "validation", "logs"):
         qtbot.mouseClick(window.sidebar.buttons[name], Qt.LeftButton)
         assert window.current_page == name
         assert window.pages.currentWidget() is window._pages[name]
         assert window.sidebar.buttons[name].isChecked()
         assert sum(window.sidebar.buttons[key].isChecked()
-                   for key in ("logs", "analysis", "export", "settings", "about", "validation")) == 1
+                   for key in ("logs", "analysis", "compare", "export", "settings", "about", "validation")) == 1
     assert QApplication.activeModalWidget() is None
+
+
+def test_compare_page_uses_real_boots_and_normalization(qtbot, window):
+    send(window, "<134>Nov  6 00:00:00 host app: Initializing system",
+         "<134>Nov  6 00:00:00 host app: disk 12 failed",
+         "<134>Nov  6 00:00:00 host app: Initializing system",
+         "<134>Nov  6 00:00:00 host app: disk 13 failed")
+    qtbot.waitUntil(lambda: window.model.rowCount() == 4, timeout=5000)
+    window.sidebar.buttons["compare"].click()
+    page = window._compare_page
+    qtbot.waitUntil(lambda: page.compare_button.isEnabled(), timeout=5000)
+    assert page.left_boot.count() == 2
+    page.ignore_numbers.setChecked(True)
+    page.compare_button.click()
+    qtbot.waitUntil(lambda: page.result is not None, timeout=5000)
+    assert len(page.result.common) == 2
+    assert not page.result.only_left and not page.result.only_right
+    assert {pair[0].text for pair in page.result.common} == {
+        "Initializing system", "disk 13 failed"}
+
+
+def test_compare_page_updates_marker_and_selected_database(qtbot, window, store):
+    from dataclasses import replace
+    from conftest import make_event
+
+    store.insert([make_event(0, message="CUSTOM start"), make_event(1, message="ready")])
+    window.show_page("compare")
+    page = window._compare_page
+    qtbot.waitUntil(lambda: page._job is None, timeout=5000)
+    window.apply_settings(replace(window.service.settings, boot_marker="CUSTOM"))
+    window._source_changed(store.path, "archive")
+    qtbot.waitUntil(lambda: page.compare_button.isEnabled(), timeout=5000)
+    assert page.left_boot.count() == 1
+    page.compare_button.click()
+    qtbot.waitUntil(lambda: page.result is not None, timeout=5000)
+    assert len(page.result.common) == 2
+    assert page.result.common[0][0].text == "CUSTOM start"
+
+
+def test_compare_page_shows_differences_in_context(qtbot, window):
+    send(window, "<134>Nov  6 00:00:00 host app: Initializing system",
+         "<134>Nov  6 00:00:00 host app: common before",
+         "<134>Nov  6 00:00:00 host app: only old",
+         "<134>Nov  6 00:00:00 host app: common after",
+         "<134>Nov  6 00:00:00 host app: Initializing system",
+         "<134>Nov  6 00:00:00 host app: common before",
+         "<134>Nov  6 00:00:00 host app: only new",
+         "<134>Nov  6 00:00:00 host app: common after")
+    qtbot.waitUntil(lambda: window.model.rowCount() == 8, timeout=5000)
+    window.show_page("compare")
+    page = window._compare_page
+    qtbot.waitUntil(lambda: page.compare_button.isEnabled(), timeout=5000)
+    page.compare_button.click()
+    qtbot.waitUntil(lambda: page.result is not None, timeout=5000)
+    left, right = page.left_table.model().rows, page.right_table.model().rows
+    assert page.tabs.currentIndex() == 0
+    assert left[1][2] == right[1][2] == "common before"
+    assert left[2][0] == "Only left" and left[2][2] == "only new"
+    assert right[2][0] == "Missing"
+    assert left[3][0] == "Missing"
+    assert right[3][0] == "Only right" and right[3][2] == "only old"
+    assert left[4][2] == right[4][2] == "common after"
+
+
+@pytest.mark.parametrize("newest_first", [True, False])
+def test_compare_log_jump_selects_exact_id_at_equal_timestamp(qtbot, window, store, newest_first):
+    from conftest import BASE_MS, make_event
+    from syslog_monitor.ui.boot_compare_dialog import CompareMessage
+
+    store.insert([make_event(message="same time first"), make_event(message="target"),
+                  make_event(message="same time last")])
+    window._source_changed(store.path, "archive")
+    window.log_view.set_newest_first(newest_first)
+    row = window.filter_bar.add_rule(FilterRule(value="time", enabled=False))
+    window.filter_bar.set_quick("app_name", {"app"})
+    qtbot.waitUntil(lambda: not window.filter_bar._debounce.isActive())
+    state = window.filter_bar.state()
+    window.show_page("compare")
+    window._compare_page.open_log_requested.emit(
+        CompareMessage("target", 0, cursor=(BASE_MS, 2), source_path=store.path))
+    qtbot.waitUntil(lambda: window.search_result.text().startswith("Original log message selected"))
+    selected = window.model.row_at(window.table.currentIndex().row())
+    assert selected.cursor == (BASE_MS, 2) and selected.message == "target"
+    assert window.model.rowCount() == 3
+    assert window.current_page == "logs" and not window.live_action.isChecked()
+    assert window.filter_bar.state() == state and window.filter_bar.rule_rows[0] is row
+    assert window.list_filter().quick == (("app_name", ("app",)),)
+
+
+@pytest.mark.parametrize("hidden_by_filter", [False, True])
+def test_compare_log_jump_changes_only_needed_filters_and_ranges(qtbot, window, store, monkeypatch, hidden_by_filter):
+    from conftest import BASE_MS, make_event
+    from syslog_monitor.ui.boot_compare_dialog import CompareMessage
+    from syslog_monitor.ui.main_window import CUSTOM_RANGE_INDEX, RANGE_PRESETS
+    from PySide6.QtWidgets import QMessageBox
+
+    questions = []
+    def confirm(*args):
+        questions.append(args)
+        return QMessageBox.Yes
+    monkeypatch.setattr(QMessageBox, "question", confirm)
+
+    store.insert([make_event(message="target"), make_event(10000, message="context")])
+    window._source_changed(store.path, "archive")
+    rule = window.filter_bar.add_rule(FilterRule(value="excluded" if hidden_by_filter else "target"))
+    if hidden_by_filter:
+        window.filter_bar.set_severities({3})
+        window.filter_bar.facility.setCurrentIndex(window.filter_bar.facility.findData(2))
+        window.filter_bar.set_quick("app_name", {"other app"})
+        window.filter_bar.highlight_only.setChecked(True)
+    window.range_combo.setCurrentIndex(CUSTOM_RANGE_INDEX)
+    window._set_custom(BASE_MS + 5000, BASE_MS + 20000)
+    window._range_changed()
+    window.zoom_to(BASE_MS + 8000, BASE_MS + 15000)
+    qtbot.waitUntil(lambda: not window.filter_bar._debounce.isActive())
+    state = window.filter_bar.state()
+    window.open_compare_log(CompareMessage("target", 0, cursor=(BASE_MS, 1), source_path=store.path))
+    qtbot.waitUntil(lambda: window.search_result.text().startswith("Original log message selected"))
+    assert window.model.row_at(window.table.currentIndex().row()).cursor == (BASE_MS, 1)
+    assert window._zoom is None and not window.reset_zoom_action.isEnabled()
+    assert window.range_combo.currentIndex() == len(RANGE_PRESETS) - 1
+    assert window.list_filter().start_ms is None and window.list_filter().end_ms is None
+    assert "zoom reset" in window.search_result.text()
+    assert "time range changed to All" in window.search_result.text()
+    if hidden_by_filter:
+        assert not rule.enabled.isChecked() and rule.value.text() == "excluded"
+        assert "filters disabled" in window.search_result.text()
+        assert window.panel_buttons["filter"].text() == ""
+        assert window.list_filter().severities is None and window.list_filter().facility is None
+        assert not window.list_filter().quick and window.list_filter().highlights is None
+        assert window.model.rowCount() == 2
+        assert len(questions) == 1
+        assert "subsequent paging" in questions[0][2]
+        assert questions[0][-1] == QMessageBox.No
+    else:
+        assert window.filter_bar.state() == state
+        assert "filters disabled" not in window.search_result.text()
+        assert window.model.rowCount() == 1
+        assert not questions
+    window.log_view.load_head()
+    qtbot.waitUntil(lambda: not window.queries.busy)
+    assert window.model.rowCount() == (2 if hidden_by_filter else 1)
+
+
+def test_compare_log_jump_declined_filter_reset_keeps_view_and_range(qtbot, window, store, monkeypatch):
+    from conftest import BASE_MS, make_event
+    from PySide6.QtWidgets import QMessageBox
+    from syslog_monitor.ui.boot_compare_dialog import CompareMessage
+    from syslog_monitor.ui.main_window import CUSTOM_RANGE_INDEX
+
+    store.insert([make_event(message="target"), make_event(10000, message="visible neighbour")])
+    window._source_changed(store.path, "archive")
+    window.filter_bar.add_rule(FilterRule(value="visible neighbour"))
+    window.range_combo.setCurrentIndex(CUSTOM_RANGE_INDEX)
+    window._set_custom(BASE_MS + 5000, BASE_MS + 20000)
+    window._range_changed()
+    window.zoom_to(BASE_MS + 8000, BASE_MS + 15000)
+    qtbot.waitUntil(lambda: not window.filter_bar._debounce.isActive())
+    qtbot.waitUntil(lambda: not window.queries.busy)
+    state, bounds, zoom = window.filter_bar.state(), window.custom_bounds(), window._zoom
+    selection = window.table.currentIndex()
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.No)
+    window.open_compare_log(CompareMessage("target", 0, cursor=(BASE_MS, 1), source_path=store.path))
+    qtbot.waitUntil(lambda: "cancelled" in window.search_result.text())
+    assert window.filter_bar.state() == state
+    assert window.custom_bounds() == bounds and window._zoom == zoom
+    assert window.range_combo.currentIndex() == CUSTOM_RANGE_INDEX
+    assert window.table.currentIndex() == selection
+    assert window.model.rowCount() == 1 and window.model.row_at(0).message == "visible neighbour"
+
+
+def test_compare_log_jump_preserves_range_when_only_zoom_hides_target(qtbot, window, store):
+    from conftest import BASE_MS, make_event
+    from syslog_monitor.ui.boot_compare_dialog import CompareMessage
+    from syslog_monitor.ui.main_window import CUSTOM_RANGE_INDEX
+
+    store.insert([make_event(message="target")])
+    window._source_changed(store.path, "archive")
+    window.range_combo.setCurrentIndex(CUSTOM_RANGE_INDEX)
+    window._set_custom(BASE_MS - 1000, BASE_MS + 20000)
+    window._range_changed()
+    bounds = window.custom_bounds()
+    window.zoom_to(BASE_MS + 8000, BASE_MS + 15000)
+    window.open_compare_log(CompareMessage("target", 0, cursor=(BASE_MS, 1), source_path=store.path))
+    qtbot.waitUntil(lambda: window.search_result.text().startswith("Original log message selected"))
+    assert window.model.row_at(window.table.currentIndex().row()).cursor == (BASE_MS, 1)
+    assert window._zoom is None
+    assert window.range_combo.currentIndex() == CUSTOM_RANGE_INDEX
+    assert window.custom_bounds() == bounds
+    assert (window.list_filter().start_ms, window.list_filter().end_ms) == bounds
+    assert "zoom reset" in window.search_result.text()
+    assert "time range changed" not in window.search_result.text()
+
+
+@pytest.mark.parametrize("cursor", [(1_760_000_000_000, 999), (1_760_000_000_001, 1)])
+def test_compare_log_jump_missing_event_does_not_select_neighbour(qtbot, window, store, cursor):
+    from conftest import make_event
+    from syslog_monitor.ui.boot_compare_dialog import CompareMessage
+
+    store.insert([make_event(message="neighbour")])
+    window._source_changed(store.path, "archive")
+    window.filter_bar.add_rule(FilterRule(value="hide neighbour"))
+    qtbot.waitUntil(lambda: not window.filter_bar._debounce.isActive())
+    qtbot.waitUntil(lambda: not window.queries.busy)
+    state = window.filter_bar.state()
+    window.open_compare_log(CompareMessage("deleted", 0, cursor=cursor, source_path=store.path))
+    qtbot.waitUntil(lambda: window.search_result.text() == "Original log message no longer exists")
+    assert window.statusBar().currentMessage() == "Original log message no longer exists"
+    assert window.model.rowCount() == 0
+    assert not window.table.currentIndex().isValid()
+    assert window.filter_bar.state() == state
+
+
+def test_compare_log_jump_discards_result_after_database_switch(qtbot, window, store, monkeypatch):
+    from conftest import BASE_MS, make_event
+    from syslog_monitor.query import EventFilter, QueryRunner
+    from syslog_monitor.ui.boot_compare_dialog import CompareMessage
+
+    store.insert([make_event(message="archive target")])
+    window._source_changed(store.path, "archive")
+    qtbot.waitUntil(lambda: not window.queries.busy)
+    callbacks = []
+    original_submit = window.queries.submit
+    monkeypatch.setattr(window.queries, "submit", lambda job, callback: callbacks.append(callback))
+    window.open_compare_log(CompareMessage("target", 0, cursor=(BASE_MS, 1), source_path=store.path))
+    monkeypatch.setattr(window.queries, "submit", original_submit)
+    window._source_changed(window.service.db_path, "")
+    runner = QueryRunner(store.path)
+    try:
+        context = runner.fetch_context(EventFilter(), (BASE_MS, 1), 501, 251)
+    finally:
+        runner.close()
+    callbacks[0]((context, False))
+    assert window.model.rowCount() == 0
+    assert not window.table.currentIndex().isValid()
+    window.open_compare_log(CompareMessage("target", 0, cursor=(BASE_MS, 1), source_path=store.path))
+    assert window.search_result.text() == "Original log message belongs to another database"
+    assert window.statusBar().currentMessage() == "Original log message belongs to another database"
 
 
 def test_sidebar_stays_expanded_across_zoom_and_page_creation(qtbot, window):
