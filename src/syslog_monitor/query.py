@@ -221,6 +221,7 @@ class EventFilter:
     # Quick filters: (column, allowed exact values); "" stands for a missing value.
     quick: tuple[tuple[str, tuple[str, ...]], ...] = ()
     highlights: tuple[HighlightRule, ...] | None = None  # None = no restriction; empty = no matches
+    facilities: frozenset[int | None] | None = None  # multiple facilities, including unknown
 
     def __post_init__(self) -> None:
         if self.rules_match not in ("all", "any"):
@@ -319,6 +320,15 @@ def build_where(f: EventFilter) -> tuple[str, list]:
     if f.facility is not None:
         clauses.append("facility = ?")
         params.append(f.facility)
+    if f.facilities is not None:
+        known = sorted(value for value in f.facilities if value is not None)
+        parts = []
+        if known:
+            parts.append(f"facility IN ({', '.join('?' for _ in known)})")
+            params.extend(known)
+        if None in f.facilities:
+            parts.append("facility IS NULL")
+        clauses.append(f"({' OR '.join(parts)})" if parts else "0")
     if f.highlights is not None:
         expression, values = highlight_sql(active_highlights(f.highlights))
         clauses.append(expression)
@@ -667,6 +677,13 @@ class QueryRunner:
             f"SELECT COALESCE({column}, '') AS value, COUNT(*) FROM events WHERE {where} "
             "GROUP BY value ORDER BY 2 DESC, value LIMIT ?", params + [limit])
         return [(value, count) for value, count in rows]
+
+    def facility_values(self, f: EventFilter) -> list[tuple[int | None, int]]:
+        """Facility counts within the other active filters."""
+        where, params = build_where(replace(f, facility=None, facilities=None))
+        return list(self._conn.execute(
+            f"SELECT facility, COUNT(*) FROM events WHERE {where} "
+            "GROUP BY facility ORDER BY 2 DESC, facility", params))
 
     def senders(self, since_ms: int, limit: int) -> list[SenderSummary]:
         """Sending devices since ``since_ms``, most recently active first."""

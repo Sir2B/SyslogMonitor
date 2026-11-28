@@ -489,6 +489,23 @@ def test_combined_filters(store):
     assert msgs(EventFilter(facility=1, severities=frozenset({6}))) == {"login ok"}
 
 
+def test_facility_quick_filter_and_counts_respect_other_filters(store):
+    q = fill(store, [
+        make_event(0, facility=1, source_ip="a", message="one"),
+        make_event(1, facility=2, source_ip="a", message="two"),
+        make_event(2, facility=None, source_ip="a", message="unknown"),
+        make_event(3, facility=2, source_ip="b", message="other sender"),
+    ])
+    try:
+        f = EventFilter(facilities=frozenset({1, None}), quick=(("source_ip", ("a",)),))
+        assert {row.message for row in q.fetch_older(f, None, 100)} == {"one", "unknown"}
+        assert dict(q.facility_values(f)) == {1: 1, 2: 1, None: 1}
+        assert q.fetch_older(EventFilter(facilities=frozenset()), None, 100) == []
+        assert dict(q.facility_values(EventFilter(facility=1))) == {1: 1, 2: 2, None: 1}
+    finally:
+        q.close()
+
+
 def test_text_search_unicode_and_punctuation(store):
     q = fill(store, [
         make_event(0, message="Café server overload"),

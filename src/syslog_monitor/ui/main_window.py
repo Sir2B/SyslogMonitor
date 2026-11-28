@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 from syslog_monitor import APP_DISPLAY_NAME
 from syslog_monitor.analysis import DEFAULT_SIMILARITY
 from syslog_monitor.config import Settings, save_settings
-from syslog_monitor.events import SEVERITY_CLASS_LABELS, SeverityClass, severity_class
+from syslog_monitor.events import SEVERITY_CLASS_LABELS, SeverityClass, facility_name, severity_class
 from syslog_monitor.firewall import FirewallCheck, Level, check_firewalls, current_programs, remedy
 from syslog_monitor.i18n import language, tr
 from syslog_monitor.matching import MatchOptions, match_error
@@ -59,6 +59,7 @@ from syslog_monitor.ui.minimap import CLASS_COLORS, MinimapWidget
 from syslog_monitor.ui.message_inspector import MessageInspector
 from syslog_monitor.ui.navigation import NavigationRail
 from syslog_monitor.ui.palette import apply_theme, is_dark
+from syslog_monitor.ui.quick_filter import QuickFilterRow
 from syslog_monitor.ui.query_worker import QueryClient
 from syslog_monitor.ui.archive_source import SourceSelector
 from syslog_monitor.ui.settings_dialog import SETTING_SEARCH_TARGETS, SettingsDialog
@@ -149,6 +150,10 @@ class MainWindow(QMainWindow):
         self.queries.error.connect(self._on_query_error)
         self.statistics_queries = QueryClient(service.db_path, self)
         self.value_queries = QueryClient(service.db_path, self)
+        self.facet_queries = QueryClient(service.db_path, self)
+        self.facet_queries.error.connect(self._on_query_error)
+        self._facet_request: int | None = None
+        self._facet_signature: object = None
         # Highlight alerts always watch the live database, also while an archive is shown.
         self.watch_queries = QueryClient(service.db_path, self)
         self._db_path = service.db_path
@@ -355,6 +360,14 @@ class MainWindow(QMainWindow):
         self.legend_highlights.hide()
         legend_layout.addWidget(self.legend_highlights)
         time_controls.addWidget(self.legend)
+        self.quick_rows: dict[str, QuickFilterRow] = {}
+        for key, title in (("facility", tr("Facility:")), ("source_ip", tr("Sender:")),
+                           ("app_name", tr("Application:"))):
+            row = QuickFilterRow(title)
+            row.chosen.connect(lambda value, column=key: self._choose_quick_value(column, value))
+            row.reset_requested.connect(lambda column=key: self._reset_quick_row(column))
+            minimap_layout.addWidget(row)
+            self.quick_rows[key] = row
 
         self.model = EventTableModel(MAX_ROWS, self)
         self.highlights = HighlightPanel()
@@ -728,11 +741,12 @@ class MainWindow(QMainWindow):
              else fts_query(rule.value) is not None)
         ]
         count = len(active_filters)
-        count += len(f.quick) + (f.facility is not None) + (f.severities is not None) + (f.highlights is not None)
+        count += len(f.quick) + (f.facility is not None or f.facilities is not None)
+        count += (f.severities is not None) + (f.highlights is not None)
         filter_summaries = [("≠ " if rule.operator == "not_equals" else "") + rule.value.strip()
                             for rule in active_filters]
         filter_summaries.extend(self.filter_bar.quick_buttons[column].text() for column, _ in f.quick)
-        if f.facility is not None:
+        if f.facility is not None or f.facilities is not None:
             filter_summaries.append(self.filter_bar.facility.currentText())
         if f.severities is not None:
             filter_summaries.append(self.filter_bar.severity_button.text())
@@ -752,8 +766,8 @@ class MainWindow(QMainWindow):
         side = max(18, button.fontMetrics().height() + 2)
         button.setIconSize(QSize(side, side))
         button.setIcon(navigation_icon("layout", button.palette()))
-        button.setToolTip(tr("Inspector layout"))
-        button.setAccessibleName(tr("Inspector layout"))
+        button.setToolTip(tr("Layout"))
+        button.setAccessibleName(tr("Layout"))
         button.installEventFilter(self)
         menu = QMenu(button)
         menu.addAction(self.inspector_action)
@@ -761,6 +775,19 @@ class MainWindow(QMainWindow):
         self.minimap_action.toggled.connect(self.minimap.setVisible)
         self.minimap_action.toggled.connect(self.minimap_range_label.setVisible)
         menu.addAction(self.minimap_action)
+        menu.addSeparator()
+        self.quick_row_actions: dict[str, QAction] = {}
+        for key, title, checked in (
+            ("severity", tr("Severity quick filter"), True),
+            ("facility", tr("Facility quick filter"), True),
+            ("source_ip", tr("Sender quick filter"), False),
+            ("app_name", tr("Application quick filter"), False),
+        ):
+            action = QAction(title, self, checkable=True, checked=checked)
+            action.toggled.connect(lambda visible, column=key: self._set_quick_row_visible(column, visible))
+            menu.addAction(action)
+            self.quick_row_actions[key] = action
+            self._set_quick_row_visible(key, checked, refresh=False)
         menu.addSeparator()
         group = QActionGroup(menu)
         group.setExclusive(True)
@@ -976,6 +1003,80 @@ class MainWindow(QMainWindow):
         self.value_queries.submit(lambda runner: runner.field_values(column, f),
                                   lambda values: self.filter_bar.set_quick_values(column, values))
 
+    def _set_quick_row_visible(self, column: str, visible: bool, *, refresh: bool = True) -> None:
+        if column == "severity":
+            for button in self.legend_buttons.values():
+                button.setVisible(visible)
+        else:
+            self.quick_rows[column].setVisible(visible)
+        if refresh:
+            self._request_quick_rows()
+
+    def _selected_quick_values(self, column: str) -> set[str]:
+        if column == "facility":
+            return {"" if value is None else str(value)
+                    for value in (self.filter_bar.selected_facilities() or set())}
+        return self.filter_bar.quick_buttons[column].selected()
+
+    def _reset_quick_row(self, column: str) -> None:
+        if column == "facility":
+            self.filter_bar.set_facilities(None)
+        else:
+            self.filter_bar.set_quick(column, set())
+
+    def _choose_quick_value(self, column: str, value: str) -> None:
+        selected = self._selected_quick_values(column)
+        if QApplication.keyboardModifiers() & Qt.ControlModifier:
+            selected = selected - {value} if value in selected else selected | {value}
+        else:
+            selected = set() if selected == {value} else {value}
+        if column == "facility":
+            self.filter_bar.set_facilities({None if key == "" else int(key) for key in selected})
+        else:
+            self.filter_bar.set_quick(column, selected)
+
+    def _request_quick_rows(self) -> None:
+        visible = tuple(key for key in self.quick_rows if self.quick_row_actions[key].isChecked())
+        signature = (self.filter_bar.current_filter(), self._zoom, self.range_combo.currentIndex(),
+                     self.custom_bounds(), self._db_path, visible)
+        if signature != self._facet_signature:
+            for key, row in self.quick_rows.items():
+                row.set_selection(self._selected_quick_values(key))
+            self._facet_signature = signature
+            self.facet_queries.new_generation()
+            self._facet_request = None
+        if not visible or self.facet_queries.is_pending(self._facet_request):
+            return
+        f = self.list_filter()
+
+        def query(runner: QueryRunner) -> dict[str, list[tuple[str, int]]]:
+            results: dict[str, list[tuple[str, int]]] = {}
+            for column in visible:
+                if column == "facility":
+                    results[column] = [("" if value is None else str(value), count)
+                                       for value, count in runner.facility_values(f)]
+                else:
+                    results[column] = runner.field_values(column, f, limit=301)
+            return results
+
+        def apply(results: dict[str, list[tuple[str, int]]]) -> None:
+            for column, counts in results.items():
+                selected = self._selected_quick_values(column)
+                values = []
+                self.quick_rows[column].more_label.setVisible(len(counts) > 300)
+                for key, count in counts[:300]:
+                    label = ((facility_name(int(key)) if key else tr("Unknown (no PRI)"))
+                             if column == "facility" else (key or tr("(none)")))
+                    values.append((key, label, count))
+                present = {key for key, _, _ in values}
+                for key in sorted(selected - present):
+                    label = ((facility_name(int(key)) if key else tr("Unknown (no PRI)"))
+                             if column == "facility" else (key or tr("(none)")))
+                    values.append((key, label, None))
+                self.quick_rows[column].set_values(values, selected)
+
+        self._facet_request = self.facet_queries.submit(query, apply)
+
     def _quick_filter_current(self, column: str) -> None:
         index = self.table.currentIndex()
         if not index.isValid():
@@ -1041,6 +1142,7 @@ class MainWindow(QMainWindow):
         self._hist_request = self.queries.submit(
             job, lambda hist: self._apply_histogram(hist)
             if highlight == self.highlights.active_rules() else None)
+        self._request_quick_rows()
 
     def _highlight_changed(self) -> None:
         self.model.set_highlight_rules(self.highlights.rules())
@@ -1245,7 +1347,7 @@ class MainWindow(QMainWindow):
                     for row in self.filter_bar.rule_rows:
                         row.enabled.setChecked(False)
                     self.filter_bar.set_severities(set(ALL_SEVERITIES))
-                    self.filter_bar.facility.setCurrentIndex(0)
+                    self.filter_bar.set_facilities(None)
                     self.filter_bar.highlight_only.setChecked(False)
                     for column in self.filter_bar.quick_buttons:
                         self.filter_bar.set_quick(column, set())
@@ -1457,7 +1559,7 @@ class MainWindow(QMainWindow):
         """Show the live database or a loaded archive; receiving continues unchanged."""
         was_archive = bool(self._source_label)
         self._db_path, self._source_label = path, label
-        for client in (self.queries, self.statistics_queries, self.value_queries):
+        for client in (self.queries, self.statistics_queries, self.value_queries, self.facet_queries):
             client.set_db_file(path)
         if self._analysis_page is not None:
             self._analysis_page.queries.set_db_file(path)
@@ -1955,6 +2057,7 @@ class MainWindow(QMainWindow):
         self.inspector_controller.shutdown()
         self.queries.shutdown()
         self.value_queries.shutdown()
+        self.facet_queries.shutdown()
         self.watch_queries.shutdown()
         self.source_selector.shutdown()
         if self.tray:
@@ -1971,6 +2074,8 @@ class MainWindow(QMainWindow):
         s.setValue("inspector_position", self._inspector_position)
         s.setValue("inspector_visible", self.inspector_action.isChecked())
         s.setValue("minimap_visible", self.minimap_action.isChecked())
+        for key, action in self.quick_row_actions.items():
+            s.setValue(f"quick_row_{key}_visible", action.isChecked())
         s.setValue("statistics_mode", self.inspector.mode)
         s.setValue("statistics_similarity", self.inspector.similarity)
         s.setValue("search_options", json.dumps(asdict(self.search_options.options())))
@@ -2040,6 +2145,9 @@ class MainWindow(QMainWindow):
         self._set_inspector_position(position, restore=True)
         self.inspector_action.setChecked(str(s.value("inspector_visible", True)).lower() == "true")
         self.minimap_action.setChecked(str(s.value("minimap_visible", True)).lower() == "true")
+        for key, action in self.quick_row_actions.items():
+            default = key in ("severity", "facility")
+            action.setChecked(str(s.value(f"quick_row_{key}_visible", default)).lower() == "true")
         self.inspector.set_mode(str(s.value("statistics_mode", "exact")))
         try:
             self.inspector.set_similarity(float(s.value("statistics_similarity", DEFAULT_SIMILARITY)))

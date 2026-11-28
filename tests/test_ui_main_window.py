@@ -521,7 +521,7 @@ def test_compare_log_jump_changes_only_needed_filters_and_ranges(qtbot, window, 
     rule = window.filter_bar.add_rule(FilterRule(value="excluded" if hidden_by_filter else "target"))
     if hidden_by_filter:
         window.filter_bar.set_severities({3})
-        window.filter_bar.facility.setCurrentIndex(window.filter_bar.facility.findData(2))
+        window.filter_bar.set_facilities({2, 3})
         window.filter_bar.set_quick("app_name", {"other app"})
         window.filter_bar.highlight_only.setChecked(True)
     window.range_combo.setCurrentIndex(CUSTOM_RANGE_INDEX)
@@ -543,6 +543,7 @@ def test_compare_log_jump_changes_only_needed_filters_and_ranges(qtbot, window, 
         assert "filters disabled" in window.search_result.text()
         assert window.panel_buttons["filter"].text() == ""
         assert window.list_filter().severities is None and window.list_filter().facility is None
+        assert window.list_filter().facilities is None
         assert not window.list_filter().quick and window.list_filter().highlights is None
         assert window.model.rowCount() == 2
         assert len(questions) == 1
@@ -1324,6 +1325,105 @@ def test_quick_filter_buttons_and_context_action(window, qtbot):
     bar.set_quick_values("hostname", [("a", 3), ("", 1)])
     texts = [a.text() for a in bar.quick_buttons["hostname"].menu().actions() if a.isCheckable()]
     assert len(texts) == 2
+
+
+def test_quick_rows_filter_counts_and_hide_without_clearing(qtbot, window, store):
+    from conftest import make_event
+
+    events = [
+        make_event(0, source_ip="192.0.2.1", facility=1, app_name="sshd", message="first"),
+        make_event(1, source_ip="192.0.2.2", facility=2, app_name="sshd", message="second"),
+        make_event(2, source_ip="192.0.2.3", facility=None, app_name="cron", message="third"),
+    ]
+    events[0].procid, events[1].procid = "100", "200"
+    store.insert(events)
+    window._source_changed(store.path, "archive")
+    facility = window.quick_rows["facility"]
+    assert window.quick_row_actions["severity"].isChecked()
+    assert window.quick_row_actions["facility"].isChecked()
+    assert not window.quick_row_actions["source_ip"].isChecked()
+    assert not window.quick_row_actions["app_name"].isChecked()
+    window.quick_row_actions["source_ip"].setChecked(True)
+    window.quick_row_actions["app_name"].setChecked(True)
+    sender, app = window.quick_rows["source_ip"], window.quick_rows["app_name"]
+    qtbot.waitUntil(lambda: set(facility.buttons) == {"1", "2", ""}
+                    and set(sender.buttons) == {"192.0.2.1", "192.0.2.2", "192.0.2.3"}
+                    and set(app.buttons) == {"sshd", "cron"}, timeout=10000)
+    assert app.buttons["sshd"].text().endswith(" 2")
+    qtbot.mouseClick(facility.buttons["1"], Qt.LeftButton)
+    assert facility.buttons["1"].font().bold()
+    qtbot.waitUntil(lambda: window.model.rowCount() == 1)
+    qtbot.waitUntil(lambda: "2" in facility.buttons and facility.buttons["1"].font().bold())
+    qtbot.mouseClick(facility.buttons["2"], Qt.LeftButton, Qt.ControlModifier)
+    qtbot.waitUntil(lambda: window.model.rowCount() == 2)
+    assert window.list_filter().facilities == frozenset({1, 2})
+    assert window.filter_bar.facility.currentText() == "Facilities: 2 selected"
+    state = window.filter_bar.state()
+    window.filter_bar.reset()
+    window.filter_bar.restore_state(state)
+    assert window.list_filter().facilities == frozenset({1, 2})
+    facility.all_button.click()
+    qtbot.waitUntil(lambda: window.model.rowCount() == 3)
+    qtbot.waitUntil(lambda: "" in facility.buttons)
+    qtbot.mouseClick(facility.buttons[""], Qt.LeftButton)
+    qtbot.waitUntil(lambda: window.model.rowCount() == 1)
+    assert window.list_filter().facilities == frozenset({None})
+    assert window.filter_bar.facility.currentText() == "Facility: unknown"
+    window.filter_bar.facility.setCurrentIndex(window.filter_bar.facility.findData(2))
+    qtbot.waitUntil(lambda: window.model.rowCount() == 1 and window.list_filter().facility == 2)
+    assert window.filter_bar.facility.count() == 25
+    facility.all_button.click()
+    qtbot.waitUntil(lambda: window.model.rowCount() == 3)
+    qtbot.waitUntil(lambda: "192.0.2.1" in sender.buttons and "sshd" in app.buttons)
+    qtbot.mouseClick(sender.buttons["192.0.2.1"], Qt.LeftButton)
+    qtbot.waitUntil(lambda: window.model.rowCount() == 1)
+    window.quick_row_actions["source_ip"].setChecked(False)
+    assert sender.isHidden()
+    assert window.filter_bar.quick_buttons["source_ip"].selected() == {"192.0.2.1"}
+    window.quick_row_actions["source_ip"].setChecked(True)
+    sender.all_button.click()
+    qtbot.waitUntil(lambda: window.model.rowCount() == 3)
+    qtbot.waitUntil(lambda: "sshd" in app.buttons)
+    qtbot.mouseClick(app.buttons["sshd"], Qt.LeftButton)
+    qtbot.waitUntil(lambda: window.model.rowCount() == 2)
+    assert window.filter_bar.quick_buttons["app_name"].selected() == {"sshd"}
+
+
+def test_quick_row_limit_keeps_selected_values_accessible(qtbot, window, store):
+    from conftest import make_event
+
+    store.insert([make_event(i, app_name=f"app-{i:03}") for i in range(301)]
+                 + [make_event(400, app_name="z-selected")])
+    window._source_changed(store.path, "archive")
+    window.filter_bar.set_quick("app_name", {"z-selected"})
+    window.quick_row_actions["app_name"].setChecked(True)
+    app = window.quick_rows["app_name"]
+    qtbot.waitUntil(lambda: app.more_label.isVisible() and "z-selected" in app.buttons, timeout=10000)
+    assert len(app.buttons) == 301
+    assert app.buttons["z-selected"].font().bold()
+    scrollbar = app.scroll.horizontalScrollBar()
+    qtbot.waitUntil(lambda: scrollbar.maximum() > 0)
+    scrollbar.setValue(scrollbar.maximum())
+    assert scrollbar.value() == scrollbar.maximum()
+    qtbot.mouseClick(app.buttons["z-selected"], Qt.LeftButton)
+    qtbot.waitUntil(lambda: window.list_filter().quick == ())
+
+
+def test_quick_row_visibility_persists_in_layout_settings(qtbot, window):
+    actions = window.quick_row_actions
+    actions["severity"].setChecked(False)
+    actions["facility"].setChecked(False)
+    actions["source_ip"].setChecked(True)
+    actions["app_name"].setChecked(True)
+    assert all(button.isHidden() for button in window.legend_buttons.values())
+    assert window.quick_rows["facility"].isHidden()
+    assert not window.quick_rows["source_ip"].isHidden()
+    window._save_ui_state()
+    for action in actions.values():
+        action.setChecked(not action.isChecked())
+    window._restore_ui_state()
+    assert [actions[key].isChecked() for key in ("severity", "facility", "source_ip", "app_name")] == [
+        False, False, True, True]
 
 
 def test_source_selector_switches_between_live_data_and_archive(qtbot, window):

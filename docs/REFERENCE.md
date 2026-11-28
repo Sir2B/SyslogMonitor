@@ -567,6 +567,17 @@ The summary line states when a limit applied. Counting runs on a separate backgr
 connection and is cancelled when options change; worst-case similar-text grouping of
 2,000 completely different patterns took about 4.5 s on a 100,000-message database.
 
+### Quick filter rows
+
+The severity and facility quick filters are visible by default. Use the layout
+button to show or hide them and the optional sender and application rows; visibility
+is remembered. Click a value to filter, click it again (or **All**) to clear that
+row, and Ctrl+click to add or remove values. Hiding a row does not clear its filter.
+Counts respect the time range and other filters, but ignore the row's own selection.
+Sender means the source IP; application uses the parsed application name without its
+separate process ID. Sender and application rows show up to 300 frequent values;
+selected values remain accessible even if they are outside that list.
+
 ### Boot log comparison
 
 **Compare starts** compares two selected boots, from the same or different devices,

@@ -178,6 +178,7 @@ class FilterBar(QWidget):
         self.facility.addItem(tr("All facilities"), None)
         for code, name in enumerate(FACILITY_NAMES):
             self.facility.addItem(f"{name} ({code})", code)
+        self._facilities: set[int | None] | None = None
         self._highlight_rules: tuple[HighlightRule, ...] = ()
         self.highlight_only = QCheckBox(tr("Highlighted messages only"))
         self.highlight_only.setToolTip(tr("Match any enabled highlight rule, together with the other filters."))
@@ -214,7 +215,7 @@ class FilterBar(QWidget):
         self.add_rule_button.clicked.connect(lambda: self.add_rule(expand=True))
         self.rules_match.currentIndexChanged.connect(self.changed)
 
-        self.facility.currentIndexChanged.connect(self.changed)
+        self.facility.currentIndexChanged.connect(self._facility_changed)
         self.reset_button.clicked.connect(self.reset)
         self._update_severity_label()
         self._rebuild_flow()
@@ -327,16 +328,57 @@ class FilterBar(QWidget):
             text = tr("Severity: {count} selected", count=len(selected))
         self.severity_button.setText(text)
 
+    def _facility_changed(self) -> None:
+        value = self.facility.currentData()
+        if value is None or isinstance(value, int):
+            if self.facility.count() > len(FACILITY_NAMES) + 1:
+                blocked = self.facility.blockSignals(True)
+                self.facility.removeItem(self.facility.count() - 1)
+                self.facility.blockSignals(blocked)
+            self._facilities = None if value is None else {value}
+            self.changed.emit()
+
+    def selected_facilities(self) -> set[int | None] | None:
+        return None if self._facilities is None else set(self._facilities)
+
+    def set_facilities(self, values: set[int | None] | None, *, emit: bool = True) -> None:
+        values = set(values) if values else None
+        if values == self._facilities:
+            return
+        self._facilities = values
+        blocked = self.facility.blockSignals(True)
+        try:
+            if self.facility.count() > len(FACILITY_NAMES) + 1:
+                self.facility.removeItem(self.facility.count() - 1)
+            if values is None:
+                index = 0
+            elif len(values) == 1 and None not in values:
+                index = self.facility.findData(next(iter(values)))
+            else:
+                text = (tr("Facility: unknown") if values == {None}
+                        else tr("Facilities: {count} selected", count=len(values)))
+                self.facility.addItem(text, "__multiple__")
+                index = self.facility.count() - 1
+            self.facility.setCurrentIndex(index)
+        finally:
+            self.facility.blockSignals(blocked)
+        if emit:
+            self.changed.emit()
+
     def current_filter(self) -> EventFilter:
         selected = self.selected_severities()
+        facilities = self._facilities
+        single = next(iter(facilities)) if facilities and len(facilities) == 1 else None
         return EventFilter(
             severities=None if len(selected) == len(ALL_SEVERITIES) else frozenset(selected),
-            facility=self.facility.currentData(),
+            facility=single,
             rules=tuple(row.rule() for row in self.rule_rows if row.value.text().strip()),
             rules_match=self.rules_match.currentData(),
             quick=tuple((column, tuple(sorted(button.selected())))
                         for column, button in self.quick_buttons.items() if button.selected()),
             highlights=self._highlight_rules if self.highlight_only.isChecked() else None,
+            facilities=(frozenset(facilities) if facilities and (len(facilities) > 1 or None in facilities)
+                        else None),
         )
 
     def set_highlight_rules(self, rules: tuple[HighlightRule, ...]) -> None:
@@ -353,9 +395,12 @@ class FilterBar(QWidget):
         self.changed.emit()
 
     def state(self) -> dict:
+        current = self.current_filter()
         return {
             "severities": [-1 if s is None else s for s in self.selected_severities()],
-            "facility": self.facility.currentData(),
+            "facility": current.facility,
+            "facilities": (None if current.facilities is None else
+                           sorted(-1 if value is None else value for value in current.facilities)),
             "highlight_only": self.highlight_only.isChecked(),
             "rules": [asdict(row.rule()) for row in self.rule_rows],
             "rules_match": self.rules_match.currentData(),
@@ -370,7 +415,18 @@ class FilterBar(QWidget):
         for widget in widgets:
             widget.blockSignals(True)
         try:
-            self.facility.setCurrentIndex(max(0, self.facility.findData(state.get("facility"))))
+            stored_facilities = state.get("facilities")
+            if stored_facilities is not None:
+                if (not isinstance(stored_facilities, list) or not all(
+                        type(value) is int and -1 <= value < len(FACILITY_NAMES)
+                        for value in stored_facilities)):
+                    log.warning("Invalid stored facilities: %r; showing all", stored_facilities)
+                    stored_facilities = []
+                values = {None if value == -1 else value for value in stored_facilities}
+            else:
+                facility = state.get("facility")
+                values = {facility} if type(facility) is int and 0 <= facility < len(FACILITY_NAMES) else None
+            self.set_facilities(values, emit=False)
             highlight_only = state.get("highlight_only", False)
             if not isinstance(highlight_only, bool):
                 log.warning("Invalid stored highlight-only filter: %r; disabling it", highlight_only)
