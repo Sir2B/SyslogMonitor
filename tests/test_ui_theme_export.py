@@ -5,7 +5,7 @@ from threading import Event
 
 import pytest
 from conftest import BASE_MS, make_event
-from PySide6.QtCore import QDateTime, QSettings, QThread, Qt
+from PySide6.QtCore import QAbstractAnimation, QDateTime, QSettings, QThread, Qt
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QAbstractItemView, QApplication, QFileDialog, QStyle, QStyleOptionSlider
 
@@ -252,8 +252,12 @@ def test_live_theme_switch_updates_existing_windows_and_styled_children(qtbot, t
             QApplication.processEvents()
             window.panel_buttons["filter"].setChecked(True)
             window.panel_buttons["highlight"].setChecked(True)
-            qtbot.waitUntil(lambda: all(window.tool_cards[name].width() > 300
-                                       for name in ("filter", "highlight")))
+            qtbot.waitUntil(lambda: all(
+                window.tool_cards[name].panel.expanded
+                and window.tool_cards[name].panel.isVisible()
+                and window.tool_cards[name].width_animation.state() == QAbstractAnimation.Stopped
+                and window.tool_cards[name].panel.animation.state() == QAbstractAnimation.Stopped
+                for name in ("filter", "highlight")))
             dark = is_dark()
             widgets = (
                 window.filter_bar, window.filters_scroll.viewport(),
