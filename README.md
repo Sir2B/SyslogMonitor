@@ -58,8 +58,9 @@ display a warning.
   Export the results; this is not official certification.
 - **Make it yours**: light/dark mode, English/German, adjustable zoom, and show/hide columns.
 
-- **Compare starts**: compare two stored device boot logs, optionally ignoring numbers
-  and tolerating short reorderings. See [Boot log comparison](docs/REFERENCE.md#boot-log-comparison).
+- **Compare logs**: compare two stored device boot logs, optionally ignoring numbers
+  and tolerating short reorderings. It also compares from any two selected or marked log
+  positions. See [Log comparison](docs/REFERENCE.md#log-comparison).
 
 The first launch detects German from your system language; otherwise it uses English.
 You can change it in **Settings > Language** (restart required).

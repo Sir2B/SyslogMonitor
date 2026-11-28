@@ -1,9 +1,11 @@
-"""Read-only, snapshot-based comparison of two boot logs.
+"""Read-only, snapshot-based comparison of boot logs or selected log positions.
 
 Each operation sees its own SQLite snapshot. Boot IDs are event IDs; compare
 revalidates them against the configured marker in its snapshot. Windows start
 at the marker (inclusive) and end at the next marker (exclusive), ordered by
 ``(received_at, id)``. A duration limit is also exclusive.
+Selected log positions instead continue through subsequent boots to the end of
+each sender's data, unless a duration limit is given.
 """
 
 from __future__ import annotations
@@ -20,7 +22,7 @@ from typing import Iterator
 
 from syslog_monitor.config import DEFAULT_BOOT_MARKER
 from syslog_monitor.matching import number_split
-from syslog_monitor.query import EventRow, highlight_sql, parse_highlights
+from syslog_monitor.query import Cursor, EventRow, highlight_sql, parse_highlights
 
 _COLUMNS = "id, received_at, source_ip, facility, severity, hostname, app_name, procid, message, issues"
 _TIMESTAMP = re.compile(
@@ -203,11 +205,21 @@ class BootCompare:
 
     def _events(self, conn: sqlite3.Connection, boot: Boot,
                 duration_ms: float | None) -> list[BootEvent]:
-        next_marker = conn.execute(
-            "SELECT received_at, id FROM events WHERE source_ip = ? AND received_at >= ? "
-            f"AND (received_at, id) > (?, ?) AND {self._marker_sql} "
-            "ORDER BY received_at, id LIMIT 1",
-            [boot.source_ip, boot.received_at, *boot.cursor, *self._marker_params]).fetchone()
+        return self._read_events(conn, boot, duration_ms, stop_at_next_boot=True)
+
+    def _events_from(self, conn: sqlite3.Connection, start: Boot,
+                     duration_ms: float | None) -> list[BootEvent]:
+        return self._read_events(conn, start, duration_ms, stop_at_next_boot=False)
+
+    def _read_events(self, conn: sqlite3.Connection, boot: Boot, duration_ms: float | None,
+                     *, stop_at_next_boot: bool) -> list[BootEvent]:
+        next_marker = None
+        if stop_at_next_boot:
+            next_marker = conn.execute(
+                "SELECT received_at, id FROM events WHERE source_ip = ? AND received_at >= ? "
+                f"AND (received_at, id) > (?, ?) AND {self._marker_sql} "
+                "ORDER BY received_at, id LIMIT 1",
+                [boot.source_ip, boot.received_at, *boot.cursor, *self._marker_params]).fetchone()
         where = "source_ip = ? AND received_at >= ? AND (received_at, id) >= (?, ?)"
         params: list = [boot.source_ip, boot.received_at, *boot.cursor]
         if next_marker is not None:
@@ -235,15 +247,46 @@ class BootCompare:
         reordering, entries follow the left boot; unmatched right entries are
         placed before their next matched right-side message where possible.
         """
+        return self._compare(left_id, right_id, duration_seconds, ignore_numbers, reorder_seconds)
+
+    def compare_from(self, left: Cursor, right: Cursor, *, duration_seconds: float | None = None,
+                     ignore_numbers: bool = False, reorder_seconds: float | None = None) -> Comparison:
+        """Compare from two exact events through each sender's remaining messages."""
+        for cursor in (left, right):
+            if (not isinstance(cursor, tuple) or len(cursor) != 2 or
+                    any(type(value) is not int for value in cursor) or cursor[1] < 1):
+                raise ValueError("event cursor must be a (received_at, id) tuple")
+        return self._compare(left, right, duration_seconds, ignore_numbers, reorder_seconds)
+
+    @staticmethod
+    def _selected_event(conn: sqlite3.Connection, cursor: Cursor) -> Boot:
+        row = conn.execute(
+            "SELECT id, received_at, source_ip, hostname, message FROM events "
+            "WHERE (received_at, id) = (?, ?)", cursor).fetchone()
+        if row is None:
+            raise ValueError("Selected log message no longer exists")
+        return _boot(row)
+
+    def _compare(self, left_start: int | Cursor, right_start: int | Cursor,
+                 duration_seconds: float | None, ignore_numbers: bool,
+                 reorder_seconds: float | None) -> Comparison:
         duration_ms = _seconds(duration_seconds, "duration_seconds", positive=True)
         window_ms = _seconds(reorder_seconds, "reorder_seconds")
         if not isinstance(ignore_numbers, bool):
             raise ValueError("ignore_numbers must be a boolean")
         with self._snapshot() as conn:
-            left_boot = self._selected_boot(conn, left_id)
-            right_boot = self._selected_boot(conn, right_id)
-            left = self._events(conn, left_boot, duration_ms)
-            right = self._events(conn, right_boot, duration_ms)
+            if isinstance(left_start, tuple) and isinstance(right_start, tuple):
+                left_boot = self._selected_event(conn, left_start)
+                right_boot = self._selected_event(conn, right_start)
+                left = self._events_from(conn, left_boot, duration_ms)
+                right = self._events_from(conn, right_boot, duration_ms)
+            elif isinstance(left_start, int) and isinstance(right_start, int):
+                left_boot = self._selected_boot(conn, left_start)
+                right_boot = self._selected_boot(conn, right_start)
+                left = self._events(conn, left_boot, duration_ms)
+                right = self._events(conn, right_boot, duration_ms)
+            else:
+                raise ValueError("Both comparison starts must have the same type")
         left_keys = [normalize_message(e.row.message, ignore_numbers=ignore_numbers) for e in left]
         right_keys = [normalize_message(e.row.message, ignore_numbers=ignore_numbers) for e in right]
         if window_ms is None:

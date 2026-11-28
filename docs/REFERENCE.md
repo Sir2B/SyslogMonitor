@@ -578,15 +578,28 @@ Sender means the source IP; application uses the parsed application name without
 separate process ID. Sender and application rows show up to 300 frequent values;
 selected values remain accessible even if they are outside that list.
 
-### Boot log comparison
+<a id="boot-log-comparison"></a>
+### Log comparison
 
-**Compare starts** compares two selected boots, from the same or different devices,
+**Compare logs** compares two selected boots, from the same or different devices,
 in the currently selected live database or archive. Starts are identified by the
 configured boot marker (Settings; multiple marker texts are separated by `;`).
 Reload the list to pick up newly received starts. A boot includes its marker and ends
 immediately before the next marker of that device. A duration in seconds limits both
 boots from their respective markers; `0` compares the entire available boots.
 An animated indicator above the selectors is shown while devices and starts are loading.
+
+Alternatively, select exactly two messages in **Logs** (Ctrl+click) and press
+**Compare selected logs**. The earlier message is shown on the left. To compare
+positions that are not loaded together, right-click each message and choose
+**Mark position for comparison**; the first marked position is shown on the left.
+Marks survive paging and filter changes, can be cleared with **Clear comparison marks**,
+and are cleared when switching databases. Press **Compare marked positions** after
+marking both. Choosing **Choose system starts** returns to the boot selectors.
+Each selected message is included, followed by that sender's messages, even across
+subsequent boot markers. Duration `0` means all remaining messages for that sender;
+another duration limits both sides. Log filters, the displayed range, and zoom do not
+restrict the comparison. Both positions must still exist in the selected database.
 
 Only message text is compared; fields such as severity and application are not.
 Reception timestamps are not compared. ISO 8601 and RFC 3164 timestamps embedded in

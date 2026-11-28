@@ -47,7 +47,7 @@ from PySide6.QtWidgets import (
 
 from syslog_monitor.i18n import tr
 from syslog_monitor.boot_compare import BootCompare, normalize_message
-from syslog_monitor.query import Cursor
+from syslog_monitor.query import Cursor, EventRow
 from syslog_monitor.ui.flow_layout import FlowLayout
 from syslog_monitor.ui.formatting import format_ts
 from syslog_monitor.ui.palette import is_dark
@@ -68,6 +68,8 @@ class CompareRequest:
     duration_seconds: int = 0
     ignore_numbers: bool = False
     reorder_seconds: int | None = None
+    left_cursor: Cursor | None = None
+    right_cursor: Cursor | None = None
 
 
 @dataclass(frozen=True)
@@ -148,13 +150,24 @@ class DatabaseBootCompareService:
     def compare(self, request: CompareRequest) -> ComparisonResult:
         if type(request.left_boot) is not int or type(request.right_boot) is not int:
             raise ValueError("Invalid boot selection")
-        result = self._core().compare(
-            request.left_boot, request.right_boot,
-            duration_seconds=request.duration_seconds or None,
-            ignore_numbers=request.ignore_numbers, reorder_seconds=request.reorder_seconds)
+        if request.left_cursor is not None and request.right_cursor is not None:
+            if request.left_cursor[1] != request.left_boot or request.right_cursor[1] != request.right_boot:
+                raise ValueError("Selected event identity does not match")
+            # Arbitrary positions do not depend on a configured boot marker.
+            result = BootCompare(self.path).compare_from(
+                request.left_cursor, request.right_cursor, duration_seconds=request.duration_seconds or None,
+                ignore_numbers=request.ignore_numbers, reorder_seconds=request.reorder_seconds)
+        elif request.left_cursor is None and request.right_cursor is None:
+            result = self._core().compare(
+                request.left_boot, request.right_boot, duration_seconds=request.duration_seconds or None,
+                ignore_numbers=request.ignore_numbers, reorder_seconds=request.reorder_seconds)
+        else:
+            raise ValueError("Both selected event positions are required")
         if (result.left_boot.source_ip != request.left_device
                 or result.right_boot.source_ip != request.right_device):
-            raise ValueError("Selected boot no longer belongs to the selected device")
+            raise ValueError("Selected log message no longer belongs to the selected device"
+                             if request.left_cursor is not None
+                             else "Selected boot no longer belongs to the selected device")
 
         def message(event):
             return CompareMessage(event.row.message, event.relative_ms,
@@ -339,11 +352,13 @@ class BootCompareDialog(QDialog):
         self._closed = False
         self._refresh_pending = False
         self._loading_choices = True
+        self._selected_rows: tuple[EventRow, EventRow] | None = None
+        self._pending_selection = False
         self.result: ComparisonResult | None = None
         self._differences: dict[str, tuple[int, ...]] = {"red": (), "normalized": ()}
         if embedded:
             self.setWindowFlags(Qt.Widget)
-        self.setWindowTitle(tr("Boot log comparison"))
+        self.setWindowTitle(tr("Log comparison"))
         self.resize(1000, 720)
         layout = QVBoxLayout(self)
         self.choices_loading = QWidget()
@@ -358,7 +373,9 @@ class BootCompareDialog(QDialog):
         loading_layout.addWidget(self.choices_indicator)
         loading_layout.addStretch()
         layout.addWidget(self.choices_loading)
-        selectors = QHBoxLayout()
+        self.selector_panel = QWidget()
+        selectors = QHBoxLayout(self.selector_panel)
+        selectors.setContentsMargins(0, 0, 0, 0)
         self.left_device, self.right_device = QComboBox(), QComboBox()
         self.left_boot, self.right_boot = QComboBox(), QComboBox()
         for title, device, boot in (
@@ -370,7 +387,13 @@ class BootCompareDialog(QDialog):
             form.addRow(tr("Device:"), device)
             form.addRow(tr("Boot:"), boot)
             selectors.addWidget(group)
-        layout.addLayout(selectors)
+        layout.addWidget(self.selector_panel)
+        self.selected_positions = QLabel()
+        self.selected_positions.setTextFormat(Qt.PlainText)
+        self.selected_positions.setWordWrap(True)
+        self.selected_positions.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.selected_positions.hide()
+        layout.addWidget(self.selected_positions)
         options = FlowLayout(horizontal_spacing=12, vertical_spacing=4)
         options.setContentsMargins(0, 0, 0, 0)
         self.duration = QSpinBox(minimum=0, maximum=2_147_483_647)
@@ -504,7 +527,7 @@ class BootCompareDialog(QDialog):
         self.reload_button.clicked.connect(self.reload)
         self.compare_button.clicked.connect(self.compare)
         self._enable_controls()
-        QTimer.singleShot(0, self.reload)
+        QTimer.singleShot(0, self._load_initial)
 
     def _table(self, headers: Sequence[str]) -> QTableView:
         table = QTableView()
@@ -577,7 +600,8 @@ class BootCompareDialog(QDialog):
         self.reorder_seconds.setEnabled(not busy and self.tolerate_order.isChecked())
         self.reload_button.setEnabled(not self._closed)
         self.compare_button.setEnabled(
-            not busy and self.left_boot.currentIndex() >= 0 and self.right_boot.currentIndex() >= 0)
+            not busy and (self._selected_rows is not None or
+                          (self.left_boot.currentIndex() >= 0 and self.right_boot.currentIndex() >= 0)))
         self.next_red_button.setEnabled(not busy and bool(self._differences["red"]))
         self.next_yellow_button.setEnabled(not busy and bool(self._differences["normalized"]))
 
@@ -588,7 +612,8 @@ class BootCompareDialog(QDialog):
         self._differences = {"red": (), "normalized": ()}
         self.difference_map.set_rows(())
         self.details.clear()
-        self.status.setText(tr("Select two boots to compare."))
+        self.status.setText(tr("Selected log positions ready to compare.") if self._selected_rows
+                            else tr("Select two boots to compare."))
         self._enable_controls()
 
     def _start(self, operation: Callable[[], object], completion: Callable[[object], None],
@@ -608,6 +633,11 @@ class BootCompareDialog(QDialog):
         self._job = None
         self._completion = None
         if self._closed:
+            return
+        if self._pending_selection:
+            self._pending_selection = False
+            self._enable_controls()
+            self.compare()
             return
         if self._refresh_pending:
             self._refresh_pending = False
@@ -638,12 +668,47 @@ class BootCompareDialog(QDialog):
     def reload(self) -> None:
         self.refresh()
 
+    def _load_initial(self) -> None:
+        if self._selected_rows is None and self._job is None:
+            self.reload()
+
+    def compare_selected(self, left: EventRow, right: EventRow) -> None:
+        """Compare two selected log positions, superseding an outstanding job."""
+        if self._closed:
+            return
+        self._selected_rows = (left, right)
+        self._pending_selection = self._job is not None
+        self._refresh_pending = False
+        self._loading_choices = False
+        self.selector_panel.hide()
+        self.selected_positions.setText(
+            tr("Selected log positions (0 seconds: until the end of each sender's data):") + "\n" +
+            "\n".join(f"{tr(side)}: {format_ts(row.received_at)} · {row.source_ip} · "
+                      f"{row.message.replace(chr(10), ' ')[:160]}"
+                      for side, row in (("Left", left), ("Right", right))))
+        self.selected_positions.show()
+        self.reload_button.setText(tr("Choose system starts"))
+        self.duration.setToolTip(tr(
+            "Compare this many seconds from each selected message. 0 continues to the end of each sender's data."))
+        self._invalidate()
+        if self._pending_selection:
+            self.status.setText(tr("Waiting for the previous operation…"))
+        else:
+            self.compare()
+
     def refresh(self, service: BootCompareService | None = None) -> None:
         """Reload after DB/marker changes, discarding outstanding results."""
         if self._closed:
             return
         if service is not None:
             self.service = service
+        self._selected_rows = None
+        self._pending_selection = False
+        self.selected_positions.hide()
+        self.selector_panel.show()
+        self.reload_button.setText(tr("Reload devices and boots"))
+        self.duration.setToolTip(tr(
+            "Compare this many seconds from each start. 0 compares the entire available boot."))
         self._loading_choices = True
         self._invalidate()
         for combo in (self.left_device, self.right_device, self.left_boot, self.right_boot):
@@ -694,12 +759,20 @@ class BootCompareDialog(QDialog):
     def compare(self) -> None:
         if self._closed or self._job is not None or not self.compare_button.isEnabled():
             return
-        request = CompareRequest(
-            self.left_device.currentData().key, self.left_boot.currentData().key,
-            self.right_device.currentData().key, self.right_boot.currentData().key,
-            self.duration.value(), self.ignore_numbers.isChecked(),
-            self.reorder_seconds.value() if self.tolerate_order.isChecked() else None,
-        )
+        if self._selected_rows is not None:
+            left, right = self._selected_rows
+            request = CompareRequest(
+                left.source_ip, left.id, right.source_ip, right.id,
+                self.duration.value(), self.ignore_numbers.isChecked(),
+                self.reorder_seconds.value() if self.tolerate_order.isChecked() else None,
+                left.cursor, right.cursor)
+        else:
+            request = CompareRequest(
+                self.left_device.currentData().key, self.left_boot.currentData().key,
+                self.right_device.currentData().key, self.right_boot.currentData().key,
+                self.duration.value(), self.ignore_numbers.isChecked(),
+                self.reorder_seconds.value() if self.tolerate_order.isChecked() else None,
+            )
         self._invalidate()
         service = self.service
         self._start(lambda: service.compare(request), self._display_result, "Comparing…")
@@ -765,6 +838,7 @@ class BootCompareDialog(QDialog):
         """Stop accepting work and optionally wait for the active database operation."""
         self._closed = True
         self._refresh_pending = False
+        self._pending_selection = False
         self._enable_controls()
         if wait and self._job is not None:
             self._job.done.wait()

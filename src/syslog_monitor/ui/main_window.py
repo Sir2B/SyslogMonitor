@@ -26,7 +26,7 @@ from syslog_monitor.i18n import language, tr
 from syslog_monitor.matching import MatchOptions, match_error
 from syslog_monitor.mcp_server import McpService, client_config
 from syslog_monitor.query import (
-    DEFAULT_HIGHLIGHT, TEXT_MODE_SUBSTRING, Cursor, EventFilter, HighlightBatch, Histogram,
+    DEFAULT_HIGHLIGHT, TEXT_MODE_SUBSTRING, Cursor, EventFilter, EventRow, HighlightBatch, Histogram,
     HighlightRule, QueryRunner, fts_query,
 )
 from syslog_monitor.service import CaptureService
@@ -132,6 +132,7 @@ class MainWindow(QMainWindow):
         self._diagnostics_dialog: DiagnosticsDialog | None = None
         self._analysis_page: AnalysisPage | None = None
         self._compare_page: BootCompareDialog | None = None
+        self._compare_markers: list[EventRow] = []
         self._settings_page: SettingsDialog | None = None
         self._pages: dict[str, QWidget] = {}
         self.current_page = "logs"
@@ -241,8 +242,8 @@ class MainWindow(QMainWindow):
         self.analysis_action = QAction(tr("Analysis"), self)
         self.analysis_action.setToolTip(tr("How often each message occurred"))
         self.analysis_action.triggered.connect(lambda: self.show_page("analysis"))
-        self.compare_action = QAction(tr("Compare starts"), self)
-        self.compare_action.setToolTip(tr("Compare logs from two system starts"))
+        self.compare_action = QAction(tr("Compare logs"), self)
+        self.compare_action.setToolTip(tr("Compare system starts or selected log positions"))
         self.compare_action.triggered.connect(lambda: self.show_page("compare"))
         self.quit_action = QAction(tr("Quit"), self, shortcut=QKeySequence("Ctrl+Q"))
         self.quit_action.setToolTip(tr("Choose minimize or quit (Ctrl+Q)"))
@@ -328,6 +329,27 @@ class MainWindow(QMainWindow):
         self.reset_zoom_button.setDefaultAction(self.reset_zoom_action)
         self.reset_zoom_button.setMinimumHeight(dropdown_height)
         time_controls.addWidget(self.reset_zoom_button)
+        self.compare_selected_action = QAction(tr("Compare selected logs"), self, enabled=False)
+        self.compare_selected_action.setToolTip(tr(
+            "Select two log messages, or mark two positions using the context menu."))
+        self.compare_selected_action.triggered.connect(self.compare_log_positions)
+        self.compare_selected_button = QToolButton()
+        self.compare_selected_button.setDefaultAction(self.compare_selected_action)
+        self.compare_selected_button.setMinimumHeight(dropdown_height)
+        self.clear_compare_marks_action = QAction(tr("Clear comparison marks"), self, enabled=False)
+        self.clear_compare_marks_action.triggered.connect(lambda: self._clear_compare_marks())
+        self.clear_compare_marks_button = QToolButton()
+        self.clear_compare_marks_button.setDefaultAction(self.clear_compare_marks_action)
+        self.clear_compare_marks_button.setMinimumHeight(dropdown_height)
+        self.clear_compare_marks_button.hide()
+        self.compare_selection_bar = QWidget()
+        compare_layout = QHBoxLayout(self.compare_selection_bar)
+        compare_layout.setContentsMargins(0, 0, 0, 0)
+        compare_layout.addWidget(self.compare_selected_button)
+        compare_layout.addWidget(self.clear_compare_marks_button)
+        compare_layout.addStretch()
+        self.compare_selection_bar.hide()
+        time_controls.addWidget(self.compare_selection_bar)
         time_controls.addWidget(self.minimap_range_label, 1)
         minimap_layout.addLayout(time_controls)
         minimap_layout.addWidget(self.minimap)
@@ -406,7 +428,11 @@ class MainWindow(QMainWindow):
             self.quick_actions[column] = action
         separator = QAction(self.table)
         separator.setSeparator(True)
-        self.table.addActions([self.copy_action, self.select_all_action, separator, *self.quick_actions.values()])
+        self.mark_compare_action = QAction(tr("Mark position for comparison"), self.table, enabled=False)
+        self.mark_compare_action.triggered.connect(self._mark_compare_position)
+        self.table.addActions([self.copy_action, self.select_all_action, self.compare_selected_action,
+                               self.mark_compare_action, self.clear_compare_marks_action,
+                               separator, *self.quick_actions.values()])
         self.table.setContextMenuPolicy(Qt.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._show_message_menu)
         self.table.setVerticalScrollMode(QAbstractItemView.ScrollPerItem)
@@ -1557,6 +1583,8 @@ class MainWindow(QMainWindow):
 
     def _source_changed(self, path: Path, label: str) -> None:
         """Show the live database or a loaded archive; receiving continues unchanged."""
+        if path != self._db_path:
+            self._clear_compare_marks(notify=False)
         was_archive = bool(self._source_label)
         self._db_path, self._source_label = path, label
         for client in (self.queries, self.statistics_queries, self.value_queries, self.facet_queries):
@@ -1601,9 +1629,64 @@ class MainWindow(QMainWindow):
         selected = self.table.selectionModel().selectedRows()
         self.copy_action.setEnabled(bool(selected))
         self.show_inspector_action.setEnabled(bool(selected))
+        self._update_compare_actions(len(selected))
         self._update_selection_marker()
         if len(selected) > 1:
             self.set_live(False)
+
+    def _update_compare_actions(self, selected_count: int | None = None) -> None:
+        if selected_count is None:
+            selected_count = len(self.table.selectionModel().selectedRows())
+        count = len(self._compare_markers)
+        self.mark_compare_action.setEnabled(selected_count > 0)
+        self.clear_compare_marks_action.setEnabled(count > 0)
+        self.clear_compare_marks_button.setVisible(count > 0)
+        self.compare_selection_bar.setVisible(count > 0 or selected_count == 2)
+        if count == 2 or (count == 1 and selected_count != 2):
+            self.compare_selected_action.setText(tr("Compare marked positions ({count}/2)", count=count))
+        else:
+            self.compare_selected_action.setText(tr("Compare selected logs"))
+        self.compare_selected_action.setEnabled(count == 2 or selected_count == 2)
+
+    def _mark_compare_position(self) -> None:
+        row = self.model.row_at(self.table.currentIndex().row())
+        if row is None:
+            self.statusBar().showMessage(tr("Select a log message to mark."), 5000)
+            return
+        if len(self._compare_markers) == 2:
+            self._compare_markers.clear()
+        if any(mark.cursor == row.cursor for mark in self._compare_markers):
+            self.statusBar().showMessage(tr("This log position is already marked."), 5000)
+            return
+        self._compare_markers.append(row)
+        self._update_compare_actions()
+        self.statusBar().showMessage(
+            tr("Comparison position {count}/2 marked.", count=len(self._compare_markers)), 5000)
+
+    def _clear_compare_marks(self, *, notify: bool = True) -> None:
+        self._compare_markers.clear()
+        self._update_compare_actions()
+        if notify:
+            self.statusBar().showMessage(tr("Comparison marks cleared."), 5000)
+
+    def compare_log_positions(self) -> None:
+        if len(self._compare_markers) == 2:
+            rows = list(self._compare_markers)
+        else:
+            indexes = self.table.selectionModel().selectedRows()
+            if len(indexes) != 2:
+                self.statusBar().showMessage(tr("Select or mark two log messages to compare."), 5000)
+                return
+            first, second = (self.model.row_at(index.row()) for index in indexes)
+            if first is None or second is None:
+                self.statusBar().showMessage(tr("Selected log messages are no longer available."), 5000)
+                return
+            rows = sorted((first, second), key=lambda row: row.cursor)
+        self.show_page("compare")
+        page = self._compare_page
+        if page is None:
+            raise RuntimeError("Comparison page could not be opened")
+        page.compare_selected(rows[0], rows[1])
 
     def _update_selection_marker(self) -> None:
         times = []

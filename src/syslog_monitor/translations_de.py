@@ -4,6 +4,34 @@ GERMAN_TRANSLATIONS = {
     "Compare starts": "Starts vergleichen",
     "Compare logs from two system starts": "Logs zweier Systemstarts vergleichen",
     "Boot log comparison": "Systemstarts vergleichen",
+    "Log comparison": "Logvergleich",
+    "Compare logs": "Logs vergleichen",
+    "Compare system starts or selected log positions":
+        "Systemstarts oder ausgewählte Logpositionen vergleichen",
+    "Compare selected logs": "Ausgewählte Logs vergleichen",
+    "Compare marked positions ({count}/2)": "Markierte Positionen vergleichen ({count}/2)",
+    "Select two log messages, or mark two positions using the context menu.":
+        "Zwei Logmeldungen auswählen oder zwei Positionen über das Kontextmenü markieren.",
+    "Clear comparison marks": "Vergleichsmarkierungen löschen",
+    "Mark position for comparison": "Position für Vergleich markieren",
+    "Select a log message to mark.": "Eine Logmeldung zum Markieren auswählen.",
+    "This log position is already marked.": "Diese Logposition ist bereits markiert.",
+    "Comparison position {count}/2 marked.": "Vergleichsposition {count}/2 markiert.",
+    "Comparison marks cleared.": "Vergleichsmarkierungen gelöscht.",
+    "Select or mark two log messages to compare.":
+        "Zwei Logmeldungen zum Vergleichen auswählen oder markieren.",
+    "Selected log messages are no longer available.": "Die ausgewählten Logmeldungen sind nicht mehr verfügbar.",
+    "Selected log message no longer exists": "Die ausgewählte Logmeldung ist nicht mehr vorhanden",
+    "Selected log message no longer belongs to the selected device":
+        "Die ausgewählte Logmeldung gehört nicht mehr zum ausgewählten Gerät",
+    "Selected log positions ready to compare.": "Die ausgewählten Logpositionen können verglichen werden.",
+    "Selected log positions (0 seconds: until the end of each sender's data):":
+        "Ausgewählte Logpositionen (0 Sekunden: bis zum Ende der Daten des jeweiligen Absenders):",
+    "Choose system starts": "Systemstarts auswählen",
+    "Compare this many seconds from each selected message. 0 continues to the end of each sender's data.":
+        "So viele Sekunden ab jeder ausgewählten Meldung vergleichen. "
+        "0 berücksichtigt alle weiteren Daten des jeweiligen Absenders.",
+    "Waiting for the previous operation…": "Vorheriger Vorgang wird abgeschlossen…",
     "Comparison": "Vergleich",
     "Status": "Status",
     "Missing": "Fehlt",

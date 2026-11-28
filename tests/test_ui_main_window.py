@@ -453,6 +453,111 @@ def test_compare_page_updates_marker_and_selected_database(qtbot, window, store)
     assert page.result.common[0][0].text == "CUSTOM start"
 
 
+def test_compare_two_selected_log_positions(qtbot, window, store):
+    from conftest import make_event
+
+    store.insert([
+        make_event(0, source_ip="192.0.2.1", message="selected 1"),
+        make_event(100, source_ip="192.0.2.1", message="after 1"),
+        make_event(1000, source_ip="192.0.2.2", message="selected 2"),
+        make_event(1100, source_ip="192.0.2.2", message="after 2"),
+        make_event(2000, source_ip="192.0.2.1", message="later"),
+    ])
+    window._source_changed(store.path, "archive")
+    qtbot.waitUntil(lambda: window.model.rowCount() == 5)
+    assert not window.compare_selected_action.isEnabled()
+    for event_id, modifiers in ((3, Qt.NoModifier), (1, Qt.ControlModifier)):
+        index = next(window.model.index(i, 0) for i in range(window.model.rowCount())
+                     if window.model.row_at(i).id == event_id)
+        qtbot.mouseClick(window.table.viewport(), Qt.LeftButton, modifiers,
+                         pos=window.table.visualRect(index).center())
+    assert window.compare_selected_action.isEnabled()
+    assert window.compare_selected_button.isVisible()
+    qtbot.mouseClick(window.compare_selected_button, Qt.LeftButton)
+    page = window._compare_page
+    qtbot.waitUntil(lambda: page.result is not None, timeout=10000)
+    assert window.current_page == "compare"
+    assert [row.left.text for row in page.result.rows if row.left] == ["selected 1", "after 1", "later"]
+    assert [row.right.text for row in page.result.rows if row.right] == ["selected 2", "after 2"]
+    assert page.result.rows[0].left.cursor[1] == 1
+    assert page.result.rows[0].right.cursor[1] == 3
+    page.duration.setValue(1)
+    assert page.result is None
+    page.compare_button.click()
+    qtbot.waitUntil(lambda: page.result is not None, timeout=10000)
+    assert [row.left.text for row in page.result.rows if row.left] == ["selected 1", "after 1"]
+
+
+def test_mark_positions_across_filter_changes_and_clear_on_source_change(qtbot, window, store):
+    from conftest import make_event
+    from PySide6.QtCore import QItemSelectionModel, QTimer
+    from PySide6.QtGui import QContextMenuEvent
+    from PySide6.QtWidgets import QMenu
+
+    store.insert([
+        make_event(0, source_ip="192.0.2.1", message="first position"),
+        make_event(1, source_ip="192.0.2.1", message="first following"),
+        make_event(100, source_ip="192.0.2.2", message="second position"),
+        make_event(101, source_ip="192.0.2.2", message="second following"),
+    ])
+    window._source_changed(store.path, "archive")
+    qtbot.waitUntil(lambda: window.model.rowCount() == 4)
+
+    def select(event_id):
+        index = next(window.model.index(i, 0) for i in range(window.model.rowCount())
+                     if window.model.row_at(i).id == event_id)
+        window.table.selectionModel().setCurrentIndex(
+            index, QItemSelectionModel.ClearAndSelect | QItemSelectionModel.Rows)
+
+    chosen = []
+    def choose_mark():
+        menu = next((menu for menu in window.table.findChildren(QMenu) if menu.isVisible()), None)
+        if menu is not None:
+            chosen.append(window.mark_compare_action in menu.actions())
+            window.mark_compare_action.trigger()
+            menu.close()
+
+    def close_menu():
+        for menu in window.table.findChildren(QMenu):
+            if menu.isVisible():
+                menu.close()
+
+    index = next(window.model.index(i, 0) for i in range(window.model.rowCount())
+                 if window.model.row_at(i).id == 1)
+    position = window.table.visualRect(index).center()
+    fallback = QTimer(window, singleShot=True)
+    fallback.timeout.connect(close_menu)
+    fallback.start(2000)
+    QTimer.singleShot(30, choose_mark)
+    QApplication.sendEvent(window.table.viewport(), QContextMenuEvent(
+        QContextMenuEvent.Mouse, position, window.table.viewport().mapToGlobal(position)))
+    fallback.stop()
+    assert chosen == [True]
+    assert len(window._compare_markers) == 1 and not window.compare_selected_action.isEnabled()
+    assert window.compare_selection_bar.isVisible() and window.clear_compare_marks_button.isVisible()
+    window.mark_compare_action.trigger()
+    assert len(window._compare_markers) == 1
+    assert "already marked" in window.statusBar().currentMessage()
+    qtbot.mouseClick(window.clear_compare_marks_button, Qt.LeftButton)
+    assert not window._compare_markers and window.compare_selection_bar.isHidden()
+    window.mark_compare_action.trigger()
+    window.filter_bar.set_quick("source_ip", {"192.0.2.2"})
+    qtbot.waitUntil(lambda: window.model.rowCount() == 2 and
+                    all(window.model.row_at(i).source_ip == "192.0.2.2" for i in range(2)))
+    assert window._compare_markers[0].id == 1
+    select(3)
+    window.mark_compare_action.trigger()
+    assert window.compare_selected_action.isEnabled()
+    qtbot.mouseClick(window.compare_selected_button, Qt.LeftButton)
+    page = window._compare_page
+    qtbot.waitUntil(lambda: page.result is not None, timeout=10000)
+    assert [row.left.text for row in page.result.rows if row.left] == ["first position", "first following"]
+    assert [row.right.text for row in page.result.rows if row.right] == ["second position", "second following"]
+    window._source_changed(window.service.db_path, "")
+    assert not window._compare_markers
+    assert page._selected_rows is None
+
+
 def test_compare_page_shows_differences_in_context(qtbot, window):
     send(window, "<134>Nov  6 00:00:00 host app: Initializing system",
          "<134>Nov  6 00:00:00 host app: common before",

@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QWidget
 from conftest import make_event
 
 from syslog_monitor.i18n import language, set_language, tr
+from syslog_monitor.query import EventRow
 from syslog_monitor.ui.boot_compare_dialog import (
     BootCompareDialog, Choice, CompareMessage, CompareRequest, ComparisonResult, ComparisonRow,
     DatabaseBootCompareService,
@@ -372,6 +373,95 @@ def test_refresh_during_comparison_discards_old_result_and_reloads(qtbot, dialog
     assert instance.choices_loading.isHidden()
 
 
+def test_selected_positions_supersede_inflight_comparison(qtbot, dialog):
+    instance, service = dialog
+    entered, release = threading.Event(), threading.Event()
+    expected = ComparisonResult((ComparisonRow(CompareMessage("new left", 0), None),))
+    requests = []
+
+    def compare(request):
+        requests.append(request)
+        if request.left_cursor is None:
+            entered.set()
+            if not release.wait(10):
+                raise RuntimeError("test release timeout")
+            return service.result
+        return expected
+
+    service.compare = compare
+    left = EventRow(10, 100, "a", 1, 6, "host", "app", None, "arbitrary left", "")
+    right = EventRow(20, 200, "b", 1, 6, "host", "app", None, "arbitrary right", "")
+    try:
+        instance.compare()
+        qtbot.waitUntil(entered.is_set)
+        instance.compare_selected(left, right)
+        assert instance.selector_panel.isHidden()
+        assert "arbitrary left" in instance.selected_positions.text()
+        assert not instance.compare_button.isEnabled()
+    finally:
+        release.set()
+    qtbot.waitUntil(lambda: instance.result is expected, timeout=10000)
+    assert requests[-1].left_cursor == left.cursor and requests[-1].right_cursor == right.cursor
+    instance.reload_button.click()
+    qtbot.waitUntil(lambda: instance.compare_button.isEnabled())
+    assert instance._selected_rows is None and instance.selected_positions.isHidden()
+    assert instance.selector_panel.isVisible()
+
+
+def test_selected_positions_before_initial_load_compare_immediately(qtbot):
+    service = FakeService()
+    instance = BootCompareDialog(service)
+    qtbot.addWidget(instance)
+    left = EventRow(10, 100, "a", 1, 6, None, None, None, "left", "")
+    right = EventRow(20, 200, "b", 1, 6, None, None, None, "right", "")
+    instance.compare_selected(left, right)
+    instance.show()
+    qtbot.waitUntil(lambda: instance.result is not None)
+    assert service.requests[0].left_cursor == left.cursor
+    assert service.requests[0].right_cursor == right.cursor
+    assert instance._selected_rows == (left, right)
+    instance.shutdown(wait=True)
+
+
+def test_refresh_during_selected_comparison_discards_old_result(qtbot, dialog):
+    instance, service = dialog
+    entered, release = threading.Event(), threading.Event()
+    left = EventRow(10, 100, "a", 1, 6, None, None, None, "left", "")
+    right = EventRow(20, 200, "b", 1, 6, None, None, None, "right", "")
+
+    def slow_compare(request):
+        entered.set()
+        if not release.wait(10):
+            raise RuntimeError("test release timeout")
+        return service.result
+
+    service.compare = slow_compare
+    try:
+        instance.compare_selected(left, right)
+        qtbot.waitUntil(entered.is_set)
+        instance.refresh(FakeService())
+        assert instance._selected_rows is None and instance.selected_positions.isHidden()
+    finally:
+        release.set()
+    qtbot.waitUntil(lambda: instance.compare_button.isEnabled())
+    assert instance.result is None
+    assert instance.selector_panel.isVisible()
+
+
+def test_missing_selected_position_is_reported(qtbot, store):
+    service = DatabaseBootCompareService(store.path, "boot")
+    instance = BootCompareDialog(service)
+    qtbot.addWidget(instance)
+    left = EventRow(10, 100, "a", 1, 6, None, None, None, "deleted", "")
+    right = EventRow(20, 200, "b", 1, 6, None, None, None, "deleted", "")
+    instance.compare_selected(left, right)
+    instance.show()
+    qtbot.waitUntil(lambda: instance.status.text().startswith("Error:"))
+    assert "no longer exists" in instance.status.text()
+    assert instance.result is None and instance.compare_button.isEnabled()
+    instance.shutdown(wait=True)
+
+
 def test_compare_page_german_labels(qtbot):
     previous_language = language()
     set_language("de")
@@ -379,7 +469,7 @@ def test_compare_page_german_labels(qtbot):
     qtbot.addWidget(instance)
     try:
         qtbot.waitUntil(lambda: instance.compare_button.isEnabled())
-        assert instance.windowTitle() == "Systemstarts vergleichen"
+        assert instance.windowTitle() == "Logvergleich"
         assert instance.tolerate_order.text() == "Vertauschte Meldungen tolerieren"
         assert instance.tabs.tabText(0) == "Vergleich"
         assert "Aufbewahrungsregeln" in instance.notice.text()
@@ -587,6 +677,21 @@ def test_real_comparison_preserves_event_identity_and_source(store):
         assert message.cursor is not None
         assert expected[message.cursor[1]] == (message.cursor[0], message.text)
         assert message.source_path == store.path
+
+
+def test_selected_position_comparison_does_not_require_a_boot_marker(store):
+    from conftest import BASE_MS
+
+    store.insert([make_event(0, message="first"), make_event(1, message="second")])
+    service = DatabaseBootCompareService(store.path, "")
+    result = service.compare(CompareRequest(
+        "192.0.2.1", 1, "192.0.2.1", 2, left_cursor=(BASE_MS, 1), right_cursor=(BASE_MS + 1, 2)))
+    assert [row.left.text for row in result.rows if row.left] == ["first", "second"]
+    assert [row.right.text for row in result.rows if row.right] == ["second"]
+    with pytest.raises(ValueError, match="no longer belongs"):
+        service.compare(CompareRequest(
+            "different sender", 1, "192.0.2.1", 2,
+            left_cursor=(BASE_MS, 1), right_cursor=(BASE_MS + 1, 2)))
 
 
 def test_context_menu_jumps_to_original_log(qtbot, window):

@@ -85,6 +85,27 @@ def test_adjacent_boot_markers_with_equal_time_use_id_boundaries(db):
         "boot two", "after"]
 
 
+def test_compare_from_any_events_uses_exact_cursor_and_continues_past_boots(db):
+    insert(db, [(0, "a", "before"), (0, "a", "start A"), (0, "a", "same"),
+                (1000, "a", "boot"), (2000, "a", "after boot"),
+                (5000, "b", "start B"), (5000, "b", "same"),
+                (6000, "b", "boot"), (7000, "b", "after boot")])
+    core = BootCompare(db.path, boot_marker="boot")
+    result = core.compare_from((BASE_MS, 2), (BASE_MS + 5000, 6), ignore_numbers=True)
+    assert [entry.left.row.message for entry in result.entries if entry.left] == [
+        "start A", "same", "boot", "after boot"]
+    assert [entry.right.row.message for entry in result.entries if entry.right] == [
+        "start B", "same", "boot", "after boot"]
+    assert [entry.left.relative_ms for entry in result.entries if entry.left] == [0, 0, 1000, 2000]
+    limited = core.compare_from((BASE_MS, 2), (BASE_MS + 5000, 6), duration_seconds=1)
+    assert [entry.left.row.message for entry in limited.entries if entry.left] == ["start A", "same"]
+    assert [entry.right.row.message for entry in limited.entries if entry.right] == ["start B", "same"]
+    with pytest.raises(ValueError, match="no longer exists"):
+        core.compare_from((BASE_MS + 1, 2), (BASE_MS + 5000, 6))
+    with pytest.raises(ValueError, match="cursor"):
+        core.compare_from((BASE_MS, True), (BASE_MS + 5000, 6))
+
+
 def test_sequence_diff_insertions_deletions_and_duplicates(db):
     insert(db, [(0, "a", "boot"), (100, "a", "same"), (200, "a", "same"),
                 (300, "a", "left"), (400, "a", "tail"),
