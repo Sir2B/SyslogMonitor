@@ -153,6 +153,8 @@ class ExpandableTool(QFrame):
         if not expanded and not self.panel.expanded:
             self.finish_transition()
             return
+        if expanded == self.panel.expanded and width == self._expanded_width:
+            return
         start = self.width()
         self.width_animation.stop()
         self._expanded_width = width
