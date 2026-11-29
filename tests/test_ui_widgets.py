@@ -419,6 +419,38 @@ def test_app_icon_has_open_magnifier_and_colored_tray_states(qtbot):
     assert red.red() > red.blue()
 
 
+def test_vivid_magnifier_is_consistent_across_statuses(qtbot):
+    from syslog_monitor.ui.icons import STATE_COLORS, app_pixmap
+
+    colors = [app_pixmap(256, state).toImage().pixelColor(172, 100) for state in STATE_COLORS]
+    assert colors[0].saturation() > 125
+    assert all(color == colors[0] for color in colors)
+
+
+def test_splash_uses_same_app_icon(qtbot):
+    from PySide6.QtCore import QRectF, Qt
+    from PySide6.QtGui import QPainter, QPixmap
+    from syslog_monitor.ui.icons import app_pixmap
+    from syslog_monitor.ui.splash import StartupSplash
+
+    splash = StartupSplash()
+    qtbot.addWidget(splash)
+    actual = splash.pixmap().toImage()
+    scale = actual.devicePixelRatio()
+    expected = QPixmap(actual.size())
+    expected.setDevicePixelRatio(scale)
+    expected.fill(Qt.transparent)
+    painter = QPainter(expected)
+    painter.setRenderHint(QPainter.Antialiasing)
+    painter.drawPixmap(QRectF(32, 38, 72, 72), app_pixmap(144), QRectF(0, 0, 144, 144))
+    painter.end()
+    expected = expected.toImage()
+    for x, y in ((80, 66), (93, 88), (60, 58)):
+        x, y = round(x * scale), round(y * scale)
+        assert expected.pixelColor(x, y).alpha() == 255
+        assert actual.pixelColor(x, y) == expected.pixelColor(x, y)
+
+
 @pytest.mark.parametrize("size", [24, 48, 96])
 def test_settings_icon_has_broad_gear_teeth_instead_of_wheel_spokes(qtbot, size):
     from PySide6.QtGui import QPalette

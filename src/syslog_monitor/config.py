@@ -10,9 +10,10 @@ from dataclasses import asdict, dataclass, fields, replace
 from pathlib import Path
 from typing import Literal
 
+from syslog_monitor.paths import APP_DIR_NAME, default_config_dir
+
 log = logging.getLogger(__name__)
 
-APP_DIR_NAME = "SyslogMonitor"
 MIN_STORAGE_MB = 64
 LEGACY_STORAGE_MB = 5120  # default live budget before the archive existed
 MAX_RETENTION_DAYS = 3650
@@ -25,11 +26,6 @@ ListenerEndpoint = tuple[Transport, int]
 
 def is_local_host(host: str) -> bool:
     return host.startswith("127.") or host == "localhost"
-
-
-def default_config_dir() -> Path:
-    base = os.environ.get("LOCALAPPDATA") or str(Path.home() / ".local" / "share")
-    return Path(base) / APP_DIR_NAME
 
 
 @dataclass(frozen=True, slots=True)

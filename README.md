@@ -40,7 +40,7 @@ Search logs, spot errors on a timeline, and highlight messages that matter.
 
 Installation is per user and does not require administrator rights. Adding firewall
 rules may require elevation. The executable is unsigned; Windows SmartScreen may
-display a warning.
+display a warning. A startup screen is shown while the application opens.
 
 ## What you can do
 

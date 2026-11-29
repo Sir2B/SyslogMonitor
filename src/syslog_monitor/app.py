@@ -4,23 +4,21 @@ from __future__ import annotations
 
 import logging
 import sys
-from dataclasses import replace
-from logging.handlers import RotatingFileHandler
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QLockFile, QLocale, QSettings
 from PySide6.QtWidgets import QApplication, QMessageBox, QSystemTrayIcon
 
 from syslog_monitor import APP_DISPLAY_NAME, __version__
-from syslog_monitor.config import Settings, default_config_dir, load_settings, save_settings
-from syslog_monitor.i18n import detect_language, set_language
-from syslog_monitor.mcp_server import McpService
-from syslog_monitor.mcp_tools import LogTools
-from syslog_monitor.service import CaptureService
-from syslog_monitor.stats import StatsSnapshot
-from syslog_monitor.storage import StorageError
+from syslog_monitor.i18n import detect_language, set_language, tr
+from syslog_monitor.paths import default_config_dir
 from syslog_monitor.ui.icons import app_icon
-from syslog_monitor.ui.main_window import MainWindow
+from syslog_monitor.ui.splash import StartupSplash
+
+if TYPE_CHECKING:
+    from syslog_monitor.config import Settings
+    from syslog_monitor.stats import StatsSnapshot
 
 log = logging.getLogger("syslog_monitor")
 
@@ -43,6 +41,8 @@ def set_windows_app_id(app_id: str = APP_USER_MODEL_ID) -> bool:
 
 
 def setup_logging(log_dir: Path) -> None:
+    from logging.handlers import RotatingFileHandler
+
     log_dir.mkdir(parents=True, exist_ok=True)
     handler = RotatingFileHandler(log_dir / "syslog_monitor.log", maxBytes=2 * 1024 * 1024,
                                   backupCount=5, encoding="utf-8")
@@ -53,33 +53,55 @@ def setup_logging(log_dir: Path) -> None:
     sys.excepthook = lambda *exc: log.critical("Unhandled exception", exc_info=exc)
 
 
+def _prepare_application(app: QApplication, config_dir: Path) -> None:
+    setup_logging(config_dir / "logs")
+    log.info("Starting %s %s", APP_DISPLAY_NAME, __version__)
+    app.setWindowIcon(app_icon())
+
+
 def main(argv: list[str] | None = None) -> int:
     config_dir = default_config_dir()
     config_dir.mkdir(parents=True, exist_ok=True)
-    setup_logging(config_dir / "logs")
-    log.info("Starting %s %s", APP_DISPLAY_NAME, __version__)
 
     set_windows_app_id()
-    app =  QApplication.instance() or QApplication(argv if argv is not None else sys.argv)
+    app = QApplication.instance() or QApplication(argv if argv is not None else sys.argv)
     app.setApplicationName(APP_DISPLAY_NAME)
     QLocale.setDefault(QLocale(QLocale.Language.English, QLocale.Country.UnitedStates))
-    app.setWindowIcon(app_icon())
 
     lock = QLockFile(str(config_dir / "instance.lock"))
     if not lock.tryLock(100):
+        _prepare_application(app, config_dir)
         QMessageBox.warning(None, APP_DISPLAY_NAME, f"{APP_DISPLAY_NAME} is already running (possibly in the system tray).")
         return 1
     try:
-        return _run(app, config_dir)
+        splash = StartupSplash()
+        try:
+            splash.showMessage(tr("Loading…"))
+            splash.show()
+            app.processEvents()
+            _prepare_application(app, config_dir)
+            return _run(app, config_dir, splash)
+        finally:
+            splash.close()
     finally:
         lock.unlock()
         log.info("%s stopped", APP_DISPLAY_NAME)
 
 
-def _run(app: QApplication, config_dir: Path) -> int:
+def _run(app: QApplication, config_dir: Path, splash: StartupSplash) -> int:
+    from syslog_monitor.config import save_settings
+
     settings_path = config_dir / "settings.json"
     settings = load_startup_settings(settings_path)
     set_language(settings.language)
+    splash.showMessage(tr("Loading…"))
+
+    from syslog_monitor.mcp_server import McpService
+    from syslog_monitor.mcp_tools import LogTools
+    from syslog_monitor.service import CaptureService
+    from syslog_monitor.storage import StorageError
+    from syslog_monitor.ui.main_window import MainWindow
+
     QLocale.setDefault(QLocale(QLocale.Language.German if settings.language == "de"
                                else QLocale.Language.English))
     if not settings_path.exists():
@@ -90,6 +112,7 @@ def _run(app: QApplication, config_dir: Path) -> int:
         service = CaptureService(data_dir, settings)
     except StorageError as exc:
         log.exception("Database is unavailable")
+        splash.close()
         QMessageBox.critical(None, APP_DISPLAY_NAME,
                              f"{exc}\n\nCheck the data directory in {settings_path}.")
         return 2
@@ -107,6 +130,7 @@ def _run(app: QApplication, config_dir: Path) -> int:
     window = MainWindow(service, settings_path=settings_path, ui_state=ui_state, tray_enabled=tray_enabled,
                         mcp=mcp)
     window.show()
+    splash.finish(window)
     try:
         return app.exec()
     finally:
@@ -117,6 +141,10 @@ def _run(app: QApplication, config_dir: Path) -> int:
 
 def load_startup_settings(settings_path: Path) -> Settings:
     """Detect the system language only before the initial settings file is created."""
+    from dataclasses import replace
+
+    from syslog_monitor.config import load_settings
+
     first_start = not settings_path.exists()
     settings = load_settings(settings_path)
     return replace(settings, language=detect_language()) if first_start else settings

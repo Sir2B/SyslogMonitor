@@ -132,7 +132,9 @@ def app_pixmap(size: int = _DESIGN_SIZE, state: str = "running") -> QPixmap:
         (0.44, "#f7e978"), (0.57, "#80e5a2"), (0.70, "#54d3ee"),
         (0.77, "#6787ff"), (0.86, "#a88bff"), (1, "#c0a5ff"),
     ):
-        lens.setColorAt(position, QColor(color))
+        tone = QColor(color)
+        tone.setHsvF(tone.hsvHueF(), min(1.0, tone.hsvSaturationF() * 1.15), tone.valueF())
+        lens.setColorAt(position, tone)
     painter.setPen(QPen(QBrush(lens), 5, Qt.SolidLine, Qt.RoundCap))
     painter.drawLine(QPointF(51.3, 44), QPointF(56.2, 49))
     painter.setPen(Qt.NoPen)

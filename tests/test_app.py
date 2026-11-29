@@ -64,12 +64,73 @@ def test_main_creates_its_config_directory_without_modifying_other_directories(t
     marker.write_text("unchanged", encoding="utf-8")
     run_dirs = []
     monkeypatch.setattr(app_module, "setup_logging", lambda path: None)
-    monkeypatch.setattr(app_module, "_run", lambda app, path: run_dirs.append(path) or 0)
+    monkeypatch.setattr(app_module, "_run", lambda app, path, splash: run_dirs.append(path) or 0)
 
     assert app_module.main([]) == 0
     assert run_dirs == [tmp_path / "SyslogMonitor"]
     assert run_dirs[0].is_dir()
     assert marker.read_text(encoding="utf-8") == "unchanged"
+
+
+def test_splash_is_visible_during_startup_and_closed_after_failure(config_dir, monkeypatch, qtbot):
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QApplication
+
+    seen = []
+    setup_logging = app_module.setup_logging
+    app_icon = app_module.app_icon
+
+    def assert_splash_visible():
+        assert any(isinstance(widget, app_module.StartupSplash) and widget.isVisible()
+                   for widget in QApplication.topLevelWidgets())
+
+    def prepare_logging(path):
+        assert_splash_visible()
+        setup_logging(path)
+
+    def prepare_icon():
+        assert_splash_visible()
+        return app_icon()
+
+    def fail_startup(app, path, splash):
+        assert splash.isVisible()
+        assert splash.message()
+        qtbot.mouseClick(splash, Qt.LeftButton)
+        assert splash.isVisible()
+        seen.append(splash)
+        raise RuntimeError("startup failed")
+
+    monkeypatch.setattr(app_module, "setup_logging", prepare_logging)
+    monkeypatch.setattr(app_module, "app_icon", prepare_icon)
+    monkeypatch.setattr(app_module, "_run", fail_startup)
+    with pytest.raises(RuntimeError, match="startup failed"):
+        app_module.main([])
+    assert not seen[0].isVisible()
+    lock = QLockFile(str(config_dir.path / "instance.lock"))
+    assert lock.tryLock(100)
+    lock.unlock()
+
+
+def test_splash_and_lock_are_cleaned_up_if_logging_fails(config_dir, monkeypatch):
+    seen = []
+
+    class RecordingSplash(app_module.StartupSplash):
+        def __init__(self):
+            super().__init__()
+            seen.append(self)
+
+    def fail_logging(path):
+        assert seen[0].isVisible()
+        raise OSError("logging failed")
+
+    monkeypatch.setattr(app_module, "StartupSplash", RecordingSplash)
+    monkeypatch.setattr(app_module, "setup_logging", fail_logging)
+    with pytest.raises(OSError, match="logging failed"):
+        app_module.main([])
+    assert not seen[0].isVisible()
+    lock = QLockFile(str(config_dir.path / "instance.lock"))
+    assert lock.tryLock(100)
+    lock.unlock()
 
 
 def test_start_receive_and_quit(tmp_path):
@@ -85,11 +146,33 @@ def test_start_receive_and_quit(tmp_path):
         from PySide6.QtCore import QTimer
         from PySide6.QtWidgets import QApplication
         from syslog_monitor.app import main
+        from syslog_monitor.ui.splash import StartupSplash
+
+        assert "syslog_monitor.ui.main_window" not in sys.modules
+        assert "syslog_monitor.config" not in sys.modules
+        assert "syslog_monitor.stats" not in sys.modules
+        original_show = StartupSplash.show
+        def show(self):
+            assert "syslog_monitor.config" not in sys.modules
+            assert "syslog_monitor.stats" not in sys.modules
+            original_show(self)
+        StartupSplash.show = show
+        original_finish = StartupSplash.finish
+        def finish(self, window):
+            assert self.isVisible() and window.isVisible()
+            original_finish(self, window)
+            assert not self.isVisible()
+            QTimer.singleShot(500, send)
+            print("SPLASH-HANDOFF")
+        StartupSplash.finish = finish
 
         app = QApplication([])
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        QTimer.singleShot(500, lambda: sock.sendto(b"<11>1 - host app - - - smoke test", ("127.0.0.1", {port})))
-        started, answers = time.monotonic(), []
+        sent = []
+        def send():
+            sock.sendto(b"<11>1 - host app - - - smoke test", ("127.0.0.1", {port}))
+            sent.append(time.monotonic())
+        answers = []
 
         def ask_mcp():  # the MCP server starts in the background and must answer
             body = json.dumps({{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
@@ -98,7 +181,7 @@ def test_start_receive_and_quit(tmp_path):
                 "Content-Type": "application/json", "Accept": "application/json, text/event-stream"}})
             for _ in range(300):
                 try:
-                    if time.monotonic() - started > 1.5:
+                    if sent and time.monotonic() - sent[0] > 0.5:
                         answers.append(json.loads(urllib.request.urlopen(request, timeout=5).read()))
                         return
                 except OSError:
@@ -108,7 +191,7 @@ def test_start_receive_and_quit(tmp_path):
 
         threading.Thread(target=ask_mcp, daemon=True).start()
         timer = QTimer()
-        timer.timeout.connect(lambda: answers and app.quit())
+        timer.timeout.connect(lambda: answers and sent and app.quit())
         timer.start(100)
         exit_code = main([])
         print("MCP-ANSWER", json.dumps(answers[0]))
@@ -119,6 +202,7 @@ def test_start_receive_and_quit(tmp_path):
     result = subprocess.run([sys.executable, "-c", script], env=env, timeout=90,
                             capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
+    assert "SPLASH-HANDOFF" in result.stdout
     with closing(sqlite3.connect(cfg / "data" / "syslog.sqlite3")) as conn:
         assert conn.execute("SELECT message FROM events").fetchall() == [("smoke test",)]
     answer = json.loads(result.stdout.split("MCP-ANSWER", 1)[1])
@@ -137,6 +221,7 @@ def test_autostart_tcp_only_receives_messages(tmp_path):
         from PySide6.QtCore import QTimer
         from PySide6.QtWidgets import QApplication
         from syslog_monitor.app import main
+        from syslog_monitor.ui.splash import StartupSplash
 
         app = QApplication([])
         def send():
@@ -144,8 +229,12 @@ def test_autostart_tcp_only_receives_messages(tmp_path):
                 message = b"<14>1 - host app - - - tcp octets"
                 client.sendall(b"<14>1 - host app - - - tcp line\\n"
                                + str(len(message)).encode() + b" " + message)
-        QTimer.singleShot(500, send)
-        QTimer.singleShot(1800, app.quit)
+        original_finish = StartupSplash.finish
+        def finish(self, window):
+            original_finish(self, window)
+            QTimer.singleShot(500, send)
+            QTimer.singleShot(1800, app.quit)
+        StartupSplash.finish = finish
         sys.exit(main([]))
     """)
     env = {**os.environ, "LOCALAPPDATA": str(tmp_path), "QT_QPA_PLATFORM": "offscreen",
@@ -171,6 +260,7 @@ def test_autostart_tls_only_receives_messages(tmp_path, tls_certs):
         from PySide6.QtCore import QTimer
         from PySide6.QtWidgets import QApplication
         from syslog_monitor.app import main
+        from syslog_monitor.ui.splash import StartupSplash
 
         app = QApplication([])
         def send():
@@ -182,8 +272,12 @@ def test_autostart_tls_only_receives_messages(tmp_path, tls_certs):
                     client.sendall(str(len(message)).encode() + b" " + message)
                     with client.unwrap():
                         pass
-        QTimer.singleShot(500, send)
-        QTimer.singleShot(1800, app.quit)
+        original_finish = StartupSplash.finish
+        def finish(self, window):
+            original_finish(self, window)
+            QTimer.singleShot(500, send)
+            QTimer.singleShot(1800, app.quit)
+        StartupSplash.finish = finish
         sys.exit(main([]))
     """)
     env = {**os.environ, "LOCALAPPDATA": str(tmp_path), "QT_QPA_PLATFORM": "offscreen",
@@ -211,17 +305,29 @@ def test_mcp_receiver_status_keeps_primary_address_and_lists_transports():
     assert status["tls_handshake_failures_since_start"] == 5
 
 
-def test_second_instance_is_refused(config_dir):
+def test_second_instance_is_refused(config_dir, monkeypatch):
     lock = QLockFile(str(config_dir.path / "instance.lock"))
     assert lock.tryLock(100)
     try:
+        def unexpected_splash():
+            pytest.fail("A second instance must not show a splash screen")
+
+        monkeypatch.setattr(app_module, "StartupSplash", unexpected_splash)
         assert app_module.main([]) == 1
         assert "is already running" in config_dir.messages[0]
     finally:
         lock.unlock()
 
 
-def test_unusable_data_dir_reports_error(config_dir, tmp_path):
+def test_unusable_data_dir_reports_error(config_dir, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+
+    def critical(*args):
+        assert not any(isinstance(widget, app_module.StartupSplash) and widget.isVisible()
+                       for widget in QApplication.topLevelWidgets())
+        config_dir.messages.append(args[2])
+
+    monkeypatch.setattr(app_module.QMessageBox, "critical", critical)
     blocker = tmp_path / "blocker"
     blocker.write_text("x")
     write_settings(config_dir.path, data_dir=str(blocker))
