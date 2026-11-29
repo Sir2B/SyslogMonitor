@@ -303,18 +303,43 @@ def _to_pil(image: QImage):
     return Image.open(io.BytesIO(bytes(buffer.data()))).convert("RGB")
 
 
-def render_demo(output: Path, width: int = 1400, height: int = 860, *, theme: str = "light") -> Path:
-    """Animated tour through live view, filter, search, similar messages and analysis as a GIF."""
+def _demo_transitions(frames):
+    """Fade between scenes, including the transition back to the first scene."""
     from PIL import Image
 
-    frames: list[tuple[QImage, int]] = []
+    black = Image.new("RGB", frames[0][0].size)
+    for index, (image, duration, scene) in enumerate(frames):
+        yield image, duration
+        following, _, next_scene = frames[(index + 1) % len(frames)]
+        if scene != next_scene:
+            for opacity in (0.25, 0.5, 0.75):
+                yield Image.blend(image, black, opacity), 100
+            for opacity in (0.75, 0.5, 0.25):
+                yield Image.blend(following, black, opacity), 100
+
+
+def _save_demo(frames, output: Path) -> None:
+    from PIL import Image
+
+    images, durations = [], []
+    for image, duration in _demo_transitions(frames):
+        images.append(image.quantize(colors=256, dither=Image.Dither.NONE))
+        durations.append(duration)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    images[0].save(output, save_all=True, append_images=images[1:], loop=0,
+                   duration=durations, disposal=1)
+
+
+def render_demo(output: Path, width: int = 1400, height: int = 860, *, theme: str = "light") -> Path:
+    """Animated tour through live view, filter, search, similar messages and analysis as a GIF."""
+    frames: list[tuple[QImage, int, str]] = []
     with _demo_window(width, height, theme) as (app, window, service):
         def snap(duration_ms: int, caption: str) -> None:
             _settle(app, 250)
-            frames.append((_caption(window.grab().toImage(), caption), duration_ms))
+            frames.append((_caption(window.grab().toImage(), caption), duration_ms, caption))
 
         live = "Live view: messages arrive over UDP, TCP or TLS"
-        snap(1600, live)
+        snap(2200, live)
         rng = random.Random(11)
         for batch in range(4):
             rows = window.model.rowCount()
@@ -325,25 +350,25 @@ def render_demo(output: Path, width: int = 1400, height: int = 860, *, theme: st
                                    (6, f"temperature={23.5 + batch / 3:.1f}C humidity={40 + batch}%")))]
             _send(service.bound_port, payloads)
             _wait(app, lambda: window.model.rowCount() >= rows + len(payloads))
-            snap(650, live)
+            snap(850, live)
 
         window.filter_bar.set_severities({0, 1, 2, 3, 4})
         _settle(app, 700)
-        snap(1300, "Filter: show only warnings and errors")
+        snap(3000, "Filter: show only warnings and errors")
         row = window.filter_bar.add_rule(FilterRule("message", "contains", "link"))
         _settle(app, 700)
         window.filter_bar.edit_rule(row)
-        snap(1900, "Combine filter rules – the minimap follows the filter")
+        snap(3600, "Combine filter rules – the minimap follows the filter")
         window.filter_bar.reset()
         _settle(app, 700)
 
         for count in range(1, len("watchdog") + 1):
             window.search_text.setText("watchdog"[:count])
             _settle(app, 30)
-            frames.append((_caption(window.grab().toImage(), "Search jumps to matches and keeps the context"),
-                           120))
+            caption = "Search jumps to matches and keeps the context"
+            frames.append((_caption(window.grab().toImage(), caption), 180, caption))
         window.find_text()
-        snap(2000, "Search jumps to matches and keeps the context")
+        snap(3600, caption)
 
         from syslog_monitor.ui.message_inspector import MODE_SIMILAR as INSPECT_SIMILAR
 
@@ -353,7 +378,7 @@ def render_demo(output: Path, width: int = 1400, height: int = 860, *, theme: st
         window.inspector.set_similarity(0.75)
         _wait(app, lambda: window.inspector._stats is not None
               and window.inspector._stats.similarity == 0.75 and window.inspector.common.text())
-        snap(2600, "Details: how often similar messages occurred")
+        snap(4200, "Details: how often similar messages occurred")
 
         from syslog_monitor.analysis import MODE_SIMILAR
 
@@ -364,12 +389,9 @@ def render_demo(output: Path, width: int = 1400, height: int = 860, *, theme: st
         page.analyze()
         _wait(app, lambda: page.report is not None and page.report.mode == MODE_SIMILAR
               and page.report.similarity == 0.6 and not page.busy)
-        snap(2800, "Analysis: the most frequent messages at a glance")
+        snap(4500, "Analysis: the most frequent messages at a glance")
 
-    images = [_to_pil(image).quantize(colors=256, dither=Image.Dither.NONE) for image, _ in frames]
-    output.parent.mkdir(parents=True, exist_ok=True)
-    images[0].save(output, save_all=True, append_images=images[1:], loop=0,
-                   duration=[duration for _, duration in frames], disposal=1)
+    _save_demo([(_to_pil(image), duration, scene) for image, duration, scene in frames], output)
     return output
 
 

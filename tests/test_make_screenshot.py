@@ -34,6 +34,28 @@ def test_demo_data_is_deterministic_and_realistic(screenshot):
     assert any(screenshot.HIGHLIGHT_TEXT in event.message for event in events[-4:])
 
 
+def test_demo_fades_between_scenes_and_at_loop_boundary(screenshot, tmp_path):
+    from PIL import Image, ImageSequence
+
+    red = Image.new("RGB", (16, 16), (240, 0, 0))
+    green = Image.new("RGB", (16, 16), (0, 240, 0))
+    blue = Image.new("RGB", (16, 16), (0, 0, 240))
+    frames = [(red, 2200, "live"), (green, 850, "live"), (blue, 3600, "search")]
+    output = tmp_path / "demo.gif"
+    screenshot._save_demo(frames, output)
+
+    with Image.open(output) as gif:
+        rendered = [(frame.convert("RGB").getpixel((8, 8)), frame.info["duration"])
+                    for frame in ImageSequence.Iterator(gif)]
+        assert gif.info["loop"] == 0
+    assert rendered[:2] == [((240, 0, 0), 2200), ((0, 240, 0), 850)]
+    assert rendered[2][0][1] > rendered[3][0][1] > rendered[4][0][1] > 0
+    assert rendered[5][0][2] < rendered[6][0][2] < rendered[7][0][2]
+    assert rendered[8] == ((0, 0, 240), 3600)
+    assert rendered[9][0][2] > rendered[10][0][2] > rendered[11][0][2] > 0
+    assert rendered[-3][0][0] < rendered[-2][0][0] < rendered[-1][0][0]
+
+
 @pytest.mark.parametrize(("theme", "view"), [
     ("system", "main"), ("light", "main"), ("dark", "main"),
     ("dark", "columns"), ("light", "highlights"), ("light", "settings"), ("dark", "export"),

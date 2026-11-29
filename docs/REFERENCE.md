@@ -308,6 +308,9 @@ python packaging\make_screenshot.py --theme dark --view columns --output dist\sc
 
 The README gallery links to the `screenshots` branch. Generate all variants
 with `python packaging\make_screenshot.py --gallery-dir dist\screenshots`.
+To regenerate only the animated tour, use
+`python packaging\make_screenshot.py --demo dist\screenshots\screenshot-demo.gif`.
+The tour holds each scene for reading and fades between topics, including at the loop.
 The release workflow generates the gallery and force-pushes it as a single commit to
 the `screenshots` branch when supported by the tagged source; older tags keep their single screenshot. Use the native Qt
 platform plugin for readable Windows fonts. Generated images stay in ignored `dist\`
