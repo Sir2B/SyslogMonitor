@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import argparse
 import ipaddress
-import json
 import shutil
 import socket
 import ssl
@@ -33,7 +32,8 @@ from cryptography.hazmat.primitives.asymmetric import ec, ed25519, rsa
 from cryptography.hazmat.primitives.serialization import pkcs12
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
-from syslog_monitor.config import DEFAULT_TLS_PORT, Settings, default_config_dir, load_settings, save_settings
+from syslog_monitor.config import DEFAULT_TLS_PORT, Settings, load_settings, save_settings
+from syslog_monitor.paths import default_config_dir
 from syslog_monitor.storage import connect, db_path
 
 TLS_DIR_NAME = "tls-test"

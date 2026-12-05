@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from syslog_monitor.config import default_config_dir
+from syslog_monitor.paths import default_config_dir
 from syslog_monitor.i18n import tr
 from syslog_monitor.tls_test import DEFAULT_KEY_TYPE, KEY_TYPES, create_certificates, device_snippets, local_names
 

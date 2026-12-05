@@ -171,7 +171,6 @@ class HighlightPanel(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(3)
-        controls = QHBoxLayout()
         self.add_rule_button = QPushButton(tr("+ Highlight"))
         self.add_rule_button.setToolTip(tr("Add another highlight rule with its own color"))
         self.summary = QLabel(textFormat=Qt.PlainText)

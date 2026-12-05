@@ -2,7 +2,8 @@ import json
 from dataclasses import replace
 from pathlib import Path
 
-from syslog_monitor.config import Settings, default_config_dir, load_settings, save_settings
+from syslog_monitor.config import Settings, load_settings, save_settings
+from syslog_monitor.paths import default_config_dir
 
 
 def test_defaults_are_valid():

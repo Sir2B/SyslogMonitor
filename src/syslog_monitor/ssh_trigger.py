@@ -17,7 +17,7 @@ from pathlib import Path
 import paramiko
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
-from syslog_monitor.config import default_config_dir
+from syslog_monitor.paths import default_config_dir
 
 log = logging.getLogger(__name__)
 
@@ -98,7 +98,7 @@ class CompatibleECDSAKey(paramiko.ECDSAKey):
             self.verifying_key = private.public_key()
             self.ecdsa_curve = self._ECDSA_CURVES.get_by_curve_class(type(private.curve))
             if self.ecdsa_curve is None:
-                raise paramiko.SSHException("EC curve is not supported by SSH")
+                raise paramiko.SSHException("EC curve is not supported by SSH") from exc
             log.info("Loaded legacy SEC1 EC key in memory and verified its public key")
 
 

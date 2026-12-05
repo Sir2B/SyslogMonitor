@@ -33,7 +33,7 @@ CERTIFICATE_ALERTS = frozenset((
 def generate_certificates(directory: Path, hostname: str) -> dict[str, Path]:
     """Generate an ephemeral test CA and one server certificate for each TLS scenario."""
     if not hostname or len(hostname) > 253:
-        raise ValueError("Enter a valid DNS hostname or IPv4 address.")
+        raise ValueError("Enter a valid DNS hostname or IPv4 address.") from None
     try:
         name = x509.IPAddress(ipaddress.IPv4Address(hostname))
     except ipaddress.AddressValueError:

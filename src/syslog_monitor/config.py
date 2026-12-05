@@ -10,8 +10,6 @@ from dataclasses import asdict, dataclass, fields, replace
 from pathlib import Path
 from typing import Literal
 
-from syslog_monitor.paths import APP_DIR_NAME, default_config_dir
-
 log = logging.getLogger(__name__)
 
 MIN_STORAGE_MB = 64
