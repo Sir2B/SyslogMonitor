@@ -107,7 +107,7 @@ class LogView(QObject):
             lambda r: r.fetch_newer(f, cursor, LIVE_FETCH_LIMIT), self._apply_live)
 
     def _reload_if_any(self, count: int) -> None:
-        if count and self.live:
+        if count and self.live and self.model.rowCount() == 0:  # the list may have been filled meanwhile
             self.reload_requested.emit()
 
     def _apply_live(self, rows) -> None:
