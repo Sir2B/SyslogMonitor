@@ -322,8 +322,8 @@ class MainWindow(QMainWindow):
         custom_layout.setContentsMargins(0, 0, 0, 0)
         for widget in (self.range_from_check, self.range_from, self.range_to_check, self.range_to):
             custom_layout.addWidget(widget)
+        custom_layout.addStretch()
         self.custom_range.setVisible(False)
-        time_controls.addWidget(self.custom_range)
         self.clear_view_button = QToolButton()
         self.clear_view_button.setDefaultAction(self.clear_view_action)
         self.clear_view_button.setMinimumHeight(dropdown_height)
@@ -355,6 +355,7 @@ class MainWindow(QMainWindow):
         time_controls.addWidget(self.compare_selection_bar)
         time_controls.addWidget(self.minimap_range_label, 1)
         minimap_layout.addLayout(time_controls)
+        minimap_layout.addWidget(self.custom_range)  # own row: it would not fit next to the other controls
         minimap_layout.addWidget(self.minimap)
         self.legend = QWidget()
         legend_layout = QHBoxLayout(self.legend)
