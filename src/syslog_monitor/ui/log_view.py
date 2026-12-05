@@ -98,12 +98,17 @@ class LogView(QObject):
         if self.queries.is_pending(self._live_request):
             return
         cursor = self.model.top_cursor if self.model.newest_first else self.model.bottom_cursor
-        if cursor is None:
-            self.reload_requested.emit()
-            return
         f = self._list_filter()
+        if cursor is None:  # empty list: reload only once a matching row exists
+            self._live_request = self.queries.submit(
+                lambda r: r.count_newer(f, None, 1), self._reload_if_any)
+            return
         self._live_request = self.queries.submit(
             lambda r: r.fetch_newer(f, cursor, LIVE_FETCH_LIMIT), self._apply_live)
+
+    def _reload_if_any(self, count: int) -> None:
+        if count and self.live:
+            self.reload_requested.emit()
 
     def _apply_live(self, rows) -> None:
         if not self.live:

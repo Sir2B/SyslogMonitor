@@ -72,6 +72,7 @@ log = logging.getLogger(__name__)
 MINUTE = 60_000
 HOUR = 60 * MINUTE
 DAY = 24 * HOUR
+IDLE_HISTOGRAM_MS = MINUTE
 RANGE_PRESETS: tuple[tuple[str, int | None], ...] = (
     ("15 minutes", 15 * MINUTE), ("1 hour", HOUR), ("6 hours", 6 * HOUR),
     ("24 hours", DAY), ("7 days", 7 * DAY), ("30 days", 30 * DAY), ("All", None),
@@ -120,6 +121,8 @@ class MainWindow(QMainWindow):
         self._zoom: tuple[int, int] | None = None
         self._range_index = DEFAULT_RANGE_INDEX
         self._hist_request: int | None = None
+        self._hist_version: tuple[int, int] | None = None
+        self._hist_at_ms = 0
         self._search_cursor: Cursor | None = None
         self._search_revision = 0
         self._highlight_cursor: Cursor | None = None
@@ -1162,7 +1165,12 @@ class MainWindow(QMainWindow):
         self.log_view.load_head()
         self._request_histogram()
 
+    def _data_version(self) -> tuple[int, int]:
+        snap = self.service.snapshot()
+        return snap.persisted, snap.retention_deleted
+
     def _request_histogram(self) -> None:
+        self._hist_version, self._hist_at_ms = self._data_version(), _now_ms()
         job = self._histogram_job(self.minimap.preferred_buckets())
         highlight = self.highlights.active_rules()
         self._hist_request = self.queries.submit(
@@ -1272,7 +1280,9 @@ class MainWindow(QMainWindow):
     @Slot()
     def _histogram_tick(self) -> None:
         if self._zoom is None and not self.queries.is_pending(self._hist_request) and self.isVisible():
-            self._request_histogram()
+            # Without new or deleted rows only the sliding time window changes, so refresh it rarely.
+            if self._data_version() != self._hist_version or _now_ms() - self._hist_at_ms >= IDLE_HISTOGRAM_MS:
+                self._request_histogram()
 
     def _update_marker(self) -> None:
         top = self.model.row_at(self.table.rowAt(0))

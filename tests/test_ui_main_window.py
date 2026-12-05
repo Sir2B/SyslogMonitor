@@ -1580,3 +1580,14 @@ def test_source_selector_is_only_as_wide_as_the_selected_entry(qtbot, window):
     assert selector.count() == 2
     assert selector.sizeHint().width() == live_width
     assert selector.view().minimumWidth() > live_width  # the popup shows full archive labels
+
+
+def test_idle_histogram_refresh_waits_for_new_data(qtbot, window, monkeypatch):
+    qtbot.wait(500)
+    calls = []
+    original = window._request_histogram
+    monkeypatch.setattr(window, "_request_histogram", lambda: (calls.append(1), original()))
+    qtbot.wait(800)
+    assert calls == []
+    send(window, "<14>Jan  1 00:00:00 host app: idle refresh")
+    qtbot.waitUntil(lambda: bool(calls), timeout=3000)
