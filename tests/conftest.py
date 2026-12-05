@@ -154,6 +154,7 @@ def tls_certs(tmp_path_factory):
 def tls_client_context(certs, client: str | None = None):
     import ssl
     context = ssl.create_default_context(cafile=certs.ca)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     if client:
         context.load_cert_chain(getattr(certs, f"{client}_cert"), getattr(certs, f"{client}_key"))
     return context
