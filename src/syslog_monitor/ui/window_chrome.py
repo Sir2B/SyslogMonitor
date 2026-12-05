@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import logging
 import sys
 from ctypes import wintypes
 
@@ -15,6 +16,8 @@ from PySide6.QtWidgets import (
 
 from syslog_monitor.i18n import tr
 from syslog_monitor.ui.icons import navigation_icon
+
+log = logging.getLogger(__name__)
 
 BORDER = 6
 HTCAPTION = 2
@@ -282,6 +285,7 @@ def handle_native_event(window: QMainWindow, event_type, message) -> tuple[bool,
             _fit_maximized_work_area(msg.hwnd, msg.lParam, window.isMaximized())
             return True, 0
     except Exception:
+        log.exception("Could not handle native window event")
         return False, 0
     return False, 0
 

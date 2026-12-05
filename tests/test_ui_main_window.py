@@ -1317,6 +1317,21 @@ def test_zoomed_sidebar_does_not_cover_autoscroll_status(qtbot, window):
     window.zoom_controller.set_zoom(1.0)
 
 
+def test_native_window_event_failure_is_logged(monkeypatch, caplog):
+    from syslog_monitor.ui import window_chrome
+
+    class BrokenMessage:
+        @staticmethod
+        def from_address(address):
+            raise ValueError("invalid native message")
+
+    monkeypatch.setattr(window_chrome.sys, "platform", "win32")
+    monkeypatch.setattr(window_chrome.wintypes, "MSG", BrokenMessage)
+    assert window_chrome.handle_native_event(None, b"windows_generic_MSG", 1) == (False, 0)
+    assert "Could not handle native window event" in caplog.text
+    assert "invalid native message" in caplog.text
+
+
 def test_custom_title_bar_replaces_the_windows_caption(qtbot, window, monkeypatch):
     from syslog_monitor.ui.window_chrome import HTCAPTION, caption_hit
 
