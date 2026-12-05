@@ -300,7 +300,6 @@ GERMAN_TRANSLATIONS = {
     "Autoscroll on": "Autoscroll an",
     "Autoscroll off": "Autoscroll aus",
     "Start receiving": "Empfang starten",
-    "Stop receiving": "Empfang stoppen",
     "Autoscroll is off; receiving and storage continue.\n"
     "Use the bar at the newest end of the table to show the newest messages or enable autoscroll.":
         "Autoscroll ist aus; Empfang und Speicherung laufen weiter.\n"
@@ -317,7 +316,6 @@ GERMAN_TRANSLATIONS = {
     "{count} messages above": "{count} Nachrichten darüber",
     "{count} new since pausing": "davon {count} neu seit Pause",
     "Logs": "Logs",
-    "Export": "Export",
     "Client validation": "Clientprüfung",
     "About": "Über",
     "Autoscroll to newest": "Automatisch zum neuesten Eintrag",

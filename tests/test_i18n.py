@@ -1,3 +1,4 @@
+import ast
 from pathlib import Path
 
 import pytest
@@ -8,10 +9,24 @@ from syslog_monitor.config import Settings, load_settings, save_settings
 from syslog_monitor.i18n import detect_language, set_language, tr
 
 
+def test_german_translation_keys_are_unique():
+    path = Path(__file__).resolve().parents[1] / "src" / "syslog_monitor" / "translations_de.py"
+    module = ast.parse(path.read_text(encoding="utf-8"))
+    translations = next(
+        node.value for node in module.body
+        if isinstance(node, ast.Assign)
+        and any(isinstance(target, ast.Name) and target.id == "GERMAN_TRANSLATIONS" for target in node.targets)
+    )
+    assert isinstance(translations, ast.Dict)
+    keys = [ast.literal_eval(key) for key in translations.keys]
+    assert len(keys) == len(set(keys))
+
+
 def test_language_translation_and_formatting():
     set_language("de")
     try:
         assert tr("Settings") == "Einstellungen"
+        assert tr("Export") == "Exportieren"
         assert tr("Severity: {count} selected", count=3) == "Schweregrad: 3 ausgewählt"
     finally:
         set_language("en")
